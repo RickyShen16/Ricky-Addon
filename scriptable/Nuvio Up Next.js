@@ -691,8 +691,11 @@ async function drawSlash(c) {
   await drawLogo(ctx, c, X, 30, 150, 38, 28);
   let sl = subLine(c, info); if (c.type === "movie") { const parts = sl.split("  ·  "); while (parts.length > 1 && estW(parts.join("  ·  "), 10, 0.55) > 150) parts.splice(1, 1); sl = parts.join("  ·  "); }
   text(ctx, fit(sl, 10, 150, 0.55), X, 74, 190, Font.semiboldSystemFont(10), col("#ffffff", 0.85));
-  const big = pctText(c, info);
-  text(ctx, big, X, 90, 120, COND(34), col("#ffffff"));
+  if (info.watched) {
+    // finished: a big brush-style tick instead of a word (never collides with "Watched 3m ago")
+    const k = new Path(); k.move(new Point(X + 2, 106)); k.addLine(new Point(X + 12, 118)); k.addLine(new Point(X + 32, 94));
+    ctx.addPath(k); ctx.setStrokeColor(col("#ffffff")); ctx.setLineWidth(6.5); ctx.strokePath();
+  } else text(ctx, pctText(c, info), X, 90, 120, COND(34), col("#ffffff"));
   text(ctx, leftText(c, info), X + 142 - 120, 112, 120, Font.mediumSystemFont(9), col("#ffffff", 0.65), "right");
   barcode(ctx, X, H - 12, 142, barPct(c, info));
   if (!(c.rows && c.rows.length)) { text(ctx, "Nothing else", edge(40) + 16, 36, 110, Font.mediumSystemFont(10), col("#ffffff", 0.35)); text(ctx, "in progress", edge(54) + 16, 50, 110, Font.mediumSystemFont(10), col("#ffffff", 0.35)); }
@@ -1143,13 +1146,29 @@ const deepLink = (c) => {
 // Content survives (iOS recolours it), so the artwork goes in as a full-bleed content image.
 // Set to false to go back to a plain background image.
 const GLASS_SAFE = true;
+// iOS/macOS refuse a widget content image with more pixels than the widget, and then quietly
+// show nothing new. Re-draw at a fixed scale that always fits (the Mac XL is the biggest).
+function safeSize(img) {
+  const [pw, ph, k] = IS_XL ? [730, 358, 1.4] : IS_LOCK ? [172, 76, 2] : [338, 158, 2];
+  const c = new DrawContext(); c.size = new Size(Math.round(pw * k), Math.round(ph * k)); c.respectScreenScale = false; c.opaque = !IS_LOCK;
+  c.drawImageInRect(img, new Rect(0, 0, Math.round(pw * k), Math.round(ph * k)));
+  return c.getImage();
+}
 function setArt(w, img) {
   if (!GLASS_SAFE) { w.backgroundImage = img; return; }
   w.setPadding(0, 0, 0, 0);
-  const wi = w.addImage(img);
+  const wi = w.addImage(safeSize(img));
   wi.resizable = true;
   wi.applyFillingContentMode();
   wi.centerAlignImage();
+}
+
+// each widget run notes when it ran and what happened (shown in "Check connection" on that device)
+function logRun(status, what) {
+  if (!config.runsInWidget) return;
+  const log = readLocal("nuvio-runs.json") || {};
+  log[FAMILY] = { t: Date.now(), status, what };
+  writeLocal("nuvio-runs.json", log);
 }
 
 async function buildWidget() {
@@ -1163,7 +1182,9 @@ async function buildWidget() {
     card = await loadCard(s);
     if (card) writeLocal(CACHE_FILE, card);
     else problem = ["Nothing yet", "Start something in Nuvio and it shows up here."];
+    logRun("ok", card ? card.title : "nothing to show");
   } catch (e) {
+    logRun(e.auth ? "login problem" : e.offline ? "offline" : "error", String(e.detail || e.message || e).slice(0, 80));
     if (e.auth) problem = [e.none ? "Sign in to Nuvio" : "Nuvio login expired", "Tap to open Scriptable and sign in."];
     else if (e.offline) { card = readLocal(CACHE_FILE); if (!card) problem = ["Can't reach Nuvio", String(e.message).slice(0, 120)]; }
     else problem = ["Nuvio problem", String(e.message || e).slice(0, 120)];
@@ -1175,7 +1196,7 @@ async function buildWidget() {
       if (FAMILY === "accessoryInline") w.addText(lockInline(card));
       else {
         const img = FAMILY === "accessoryCircular" ? await drawLockCircle(card) : LOCK_STYLE === "barcode" ? await drawLockBarcode(card) : await drawLockTicks(card);
-        const im = w.addImage(img); im.centerAlignImage(); im.applyFittingContentMode();
+        const im = w.addImage(safeSize(img)); im.centerAlignImage(); im.applyFittingContentMode();
       }
       w.url = deepLink(card);
     } catch (e) { w.addText("Nuvio: " + String(e.message || e).slice(0, 40)); }
@@ -1210,7 +1231,10 @@ async function diagnose() {
   if (data && data.history[0]) { const h = data.history[0]; lines.push(`Last watched: ${h.title || h.content_id} S${h.season}E${h.episode}`); }
   if (s && data) await step("Card", async () => { const c = await loadCard(s); return c ? `${c.title} (${c.type}${c.tmdb ? ", TMDB " + c.tmdb : ", no TMDB match"})` : "nothing to show"; });
   lines.push("TMDB key: " + (TMDB_KEY ? "set" : "missing"));
-  const a = new Alert(); a.title = "Connection check (v14)"; a.message = lines.join("\n\n"); a.addAction("Copy"); a.addCancelAction("Close");
+  const runs = readLocal("nuvio-runs.json") || {};
+  for (const k of Object.keys(runs)) lines.push(`Widget ${k}: ${new Date(runs[k].t).toLocaleString()} · ${runs[k].status} · ${runs[k].what}`);
+  if (!Object.keys(runs).length) lines.push("No widget runs recorded on this device yet");
+  const a = new Alert(); a.title = "Connection check (v15)"; a.message = lines.join("\n\n"); a.addAction("Copy"); a.addCancelAction("Close");
   if ((await a.presentAlert()) === 0) Pasteboard.copy(lines.join("\n"));
 }
 
@@ -1271,7 +1295,7 @@ const str = (v) => (typeof v === "string" ? v : "");
 async function alertSignIn() {
   for (let tries = 0; tries < 3; tries++) {
     const a = new Alert();
-    a.title = "Sign in to Nuvio (v14)";
+    a.title = "Sign in to Nuvio (v15)";
     a.message = "Your password goes straight to Nuvio and isn't saved. Only a login pass is kept, so the widgets stay signed in.";
     a.addTextField("Email");
     a.addSecureTextField("Password");
@@ -1350,7 +1374,7 @@ async function main() {
   if (!s) { if (!(await signInFlow())) return Script.complete(); await diagnose(); }
   else {
     const a = new Alert();
-    a.title = "Nuvio Up Next (v14)";
+    a.title = "Nuvio Up Next (v15)";
     a.message = `Signed in · profile: ${s.profileName || s.profile || 1}`;
     a.addAction("Preview widget");
     a.addAction("Switch profile");
