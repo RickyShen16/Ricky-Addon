@@ -275,7 +275,7 @@ async function loadCard(s) {
     const d = await tmdb(`/${card.type === "movie" ? "movie" : "tv"}/${card.tmdb}?append_to_response=images,external_ids&include_image_language=en,null`);
     card.poster = d && d.poster_path ? tmdbImg("w342", d.poster_path) : null;
   }
-  if (!IS_LOCK && (IS_XL || LAYOUT !== "hero")) card.rows = await buildRows(progress, history, hero.content_id, done, IS_XL ? 6 : 3);
+  if (!IS_LOCK && (IS_XL || LAYOUT !== "hero")) card.rows = await buildRows(progress, history, hero.content_id, done, IS_XL && XL_LAYOUT === "radar" ? 6 : 3);
   return card;
 }
 
@@ -315,7 +315,7 @@ async function buildRows(progress, history, heroId, done, max = 3) {
     const ref = await resolveTmdb(x.content_id, x.content_type);
     if (ref) {
       const d = await tmdb(`/${ref.kind}/${ref.id}?append_to_response=images,external_ids&include_image_language=en,null`);
-      if (d) { r.title = d.name || d.title || r.title; r.poster = d.poster_path ? tmdbImg("w185", d.poster_path) : null; r.backdrop = d.backdrop_path ? tmdbImg("w300", d.backdrop_path) : null; }
+      if (d) { r.title = d.name || d.title || r.title; r.poster = d.poster_path ? tmdbImg("w185", d.poster_path) : null; r.backdrop = d.backdrop_path ? tmdbImg(IS_XL ? "w780" : "w300", d.backdrop_path) : null; }
     }
     if (!r.title) r.title = String(x.content_id);
     out.push(r);
@@ -811,7 +811,17 @@ function hgrad(ctx, x0, x1, y0, y1, hex, fromA, toA) { for (let x = x0; x < x1; 
 function vgrad(ctx, x0, x1, y0, y1, hex, fromA, toA) { for (let y = y0; y < y1; y++) { const t = (y - y0) / (y1 - y0); ctx.setFillColor(col(hex, fromA + (toA - fromA) * t)); ctx.fillRect(new Rect(x0, y, x1 - x0, 1)); } }
 function clock() { const d = new Date(), D = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][d.getDay()], M = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"][d.getMonth()]; return `${D} ${d.getDate()} ${M} · ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; }
 function tc(ms) { const t = Math.max(0, Math.round(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s2 = t % 60; return `${h}:${String(m).padStart(2, "0")}:${String(s2).padStart(2, "0")}`; }
-async function xlImages(c) { c._bd = await loadImage(c.backdrop); c._poster = await loadImage(c.poster); for (const r of c.rows || []) { r._img = await loadImage(r.poster); r._bd = await loadImage(r.backdrop); } }
+// Only fetch what the chosen layout draws: Shatter/Reel use one image per panel (sharp backdrop,
+// poster as backup); Radar needs the round posters. Fewer, lighter fetches = refreshes that finish.
+async function xlImages(c) {
+  c._bd = await loadImage(c.backdrop);
+  if (!c._bd || XL_LAYOUT === "radar") c._poster = await loadImage(c.poster);
+  for (const r of c.rows || []) {
+    if (XL_LAYOUT === "radar") { r._img = await loadImage(r.poster); continue; }
+    r._bd = await loadImage(r.backdrop);
+    if (!r._bd) r._img = await loadImage(r.poster);
+  }
+}
 
 // ---------------- REEL: a strip of 35mm film running across the desk ----------------
 async function drawReel(c) {
@@ -1149,7 +1159,7 @@ const GLASS_SAFE = true;
 // iOS/macOS refuse a widget content image with more pixels than the widget, and then quietly
 // show nothing new. Re-draw at a fixed scale that always fits (the Mac XL is the biggest).
 function safeSize(img) {
-  const [pw, ph, k] = IS_XL ? [730, 358, 1.4] : IS_LOCK ? [172, 76, 2] : [338, 158, 2];
+  const [pw, ph, k] = IS_XL ? [730, 358, 1.85] : IS_LOCK ? [172, 76, 2] : [338, 158, 2];
   const c = new DrawContext(); c.size = new Size(Math.round(pw * k), Math.round(ph * k)); c.respectScreenScale = false; c.opaque = !IS_LOCK;
   c.drawImageInRect(img, new Rect(0, 0, Math.round(pw * k), Math.round(ph * k)));
   return c.getImage();
@@ -1175,7 +1185,7 @@ async function buildWidget() {
   const w = new ListWidget();
   w.setPadding(0, 0, 0, 0);
   w.backgroundColor = col(BG);
-  w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
+  w.refreshAfterDate = new Date(Date.now() + (IS_XL ? 10 : 15) * 60 * 1000);
   let card = null, problem = null;
   try {
     const s = await liveSession();
@@ -1234,7 +1244,7 @@ async function diagnose() {
   const runs = readLocal("nuvio-runs.json") || {};
   for (const k of Object.keys(runs)) lines.push(`Widget ${k}: ${new Date(runs[k].t).toLocaleString()} · ${runs[k].status} · ${runs[k].what}`);
   if (!Object.keys(runs).length) lines.push("No widget runs recorded on this device yet");
-  const a = new Alert(); a.title = "Connection check (v15)"; a.message = lines.join("\n\n"); a.addAction("Copy"); a.addCancelAction("Close");
+  const a = new Alert(); a.title = "Connection check (v16)"; a.message = lines.join("\n\n"); a.addAction("Copy"); a.addCancelAction("Close");
   if ((await a.presentAlert()) === 0) Pasteboard.copy(lines.join("\n"));
 }
 
@@ -1295,7 +1305,7 @@ const str = (v) => (typeof v === "string" ? v : "");
 async function alertSignIn() {
   for (let tries = 0; tries < 3; tries++) {
     const a = new Alert();
-    a.title = "Sign in to Nuvio (v15)";
+    a.title = "Sign in to Nuvio (v16)";
     a.message = "Your password goes straight to Nuvio and isn't saved. Only a login pass is kept, so the widgets stay signed in.";
     a.addTextField("Email");
     a.addSecureTextField("Password");
@@ -1374,7 +1384,7 @@ async function main() {
   if (!s) { if (!(await signInFlow())) return Script.complete(); await diagnose(); }
   else {
     const a = new Alert();
-    a.title = "Nuvio Up Next (v15)";
+    a.title = "Nuvio Up Next (v16)";
     a.message = `Signed in · profile: ${s.profileName || s.profile || 1}`;
     a.addAction("Preview widget");
     a.addAction("Switch profile");
