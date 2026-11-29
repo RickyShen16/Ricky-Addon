@@ -35,7 +35,7 @@ const GLASS_SAFE = true;
 // | "blade" (deep red, koi, a katana down the middle; condensed numeral)
 // | "flat" (solid crimson poster: black katana + koi silhouettes) | "sun" (black + solid red sun + white koi)
 // | "kingyo2" (vol. 11 cover style: fat vermilion/white kingyo, water droplets, red logo, katana hilt)
-const SMALL_STYLE = "blade";
+const SMALL_STYLE = "flat";
 
 // ---------- storage ----------
 const fm = FileManager.local();
