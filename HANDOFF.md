@@ -43,6 +43,7 @@ The user moved tracking from Simkl to **Nuvio**, using Nuvio's official public A
   - Ratings: IMDb via Cinemeta, falling back to TMDB.
 - v11 `GLASS_SAFE`: the artwork is added as content (`addImage`), not `backgroundImage`, because iOS 26 Clear/Tinted drops widget backgrounds (blank widget). Waiting on the user's on-device result.
   - If it works, apply the same fix to the manga widgets.
+- **Self-update (v17+):** `Nuvio Up Next.js` has `const VERSION = N` and pulls the newest copy from this branch's raw GitHub URL every 3 hours, keeping the device's TMDB key. **Bump VERSION on every change you push**, or devices won't update. The Mac XL widget shows `· vN` in its corner.
 - Still to do: a square Large layout (if wanted), the lock-screen widgets on Nuvio, and the manga widgets.
   Ideas the user liked: live "Now Playing" via tracking events on this repo's addon, and a stats card.
 - Preview: render with the browser shim (scratchpad `nv/run.mjs` pattern), using Nuvio fixtures and real TMDB.

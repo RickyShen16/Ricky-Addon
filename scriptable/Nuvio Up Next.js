@@ -17,6 +17,11 @@
 // Tap the widget = opens the title in Nuvio.
 // ============================================
 
+// Version + self-update: every copy (iPhone, Mac) pulls the newest version of this script from
+// the GitHub repo by itself, at most every 3 hours, keeping your TMDB key. No more pasting on the Mac.
+const VERSION = 17;
+const UPDATE_URL = "https://raw.githubusercontent.com/RickyShen16/Ricky-Addon/claude/simkl-radar-widget-cvmugs/scriptable/Nuvio%20Up%20Next.js";
+
 // Free TMDB key (themoviedb.org → Settings → API): logos, backdrops, episode names.
 const TMDB_KEY = "";
 const ACCENT = "#ff4b3e";
@@ -940,7 +945,7 @@ async function drawShatter(c) {
     text(ctx, fit(r.title.toUpperCase(), 11.5, w, 0.64), x0, 286, w + 40, Font.heavySystemFont(11.5), col("#ffffff"));
     text(ctx, fit(r.line, 9, w, 0.5), x0, 303, w + 40, Font.mediumSystemFont(9), col("#ffffff", 0.65));
   });
-  text(ctx, clock(), XW - 24 - 200, XH - 24, 200, Font.boldSystemFont(8.5), col("#ffffff", 0.4), "right");
+  text(ctx, `${clock()} · v${VERSION}`, XW - 24 - 220, XH - 24, 220, Font.boldSystemFont(8.5), col("#ffffff", 0.4), "right");
   return ctx.getImage();
 }
 
@@ -1181,7 +1186,25 @@ function logRun(status, what) {
   writeLocal("nuvio-runs.json", log);
 }
 
+async function selfUpdate(force) {
+  try {
+    const stamp = readLocal("nuvio-update.json") || {};
+    if (!force && Date.now() - (stamp.t || 0) < 3 * 3600e3) return null;
+    writeLocal("nuvio-update.json", { t: Date.now() });
+    const r = new Request(UPDATE_URL + "?t=" + Date.now()); r.timeoutInterval = 10;
+    let code = await r.loadString();
+    const m = code.match(/const VERSION = (\d+);/);
+    if (!m || parseInt(m[1], 10) <= VERSION || !code.includes("async function buildWidget")) return null;
+    if (TMDB_KEY) code = code.replace('const TMDB_KEY = "";', `const TMDB_KEY = "${TMDB_KEY}";`);
+    let fmx = FileManager.local();
+    try { const c = FileManager.iCloud(); if (module.filename.startsWith(c.documentsDirectory())) fmx = c; } catch (e) {}
+    fmx.writeString(module.filename, code);
+    return parseInt(m[1], 10);
+  } catch (e) { return null; }
+}
+
 async function buildWidget() {
+  await selfUpdate(false);   // takes effect from the next refresh
   const w = new ListWidget();
   w.setPadding(0, 0, 0, 0);
   w.backgroundColor = col(BG);
@@ -1244,7 +1267,7 @@ async function diagnose() {
   const runs = readLocal("nuvio-runs.json") || {};
   for (const k of Object.keys(runs)) lines.push(`Widget ${k}: ${new Date(runs[k].t).toLocaleString()} · ${runs[k].status} · ${runs[k].what}`);
   if (!Object.keys(runs).length) lines.push("No widget runs recorded on this device yet");
-  const a = new Alert(); a.title = "Connection check (v16)"; a.message = lines.join("\n\n"); a.addAction("Copy"); a.addCancelAction("Close");
+  const a = new Alert(); a.title = `Connection check (v${VERSION})`; a.message = lines.join("\n\n"); a.addAction("Copy"); a.addCancelAction("Close");
   if ((await a.presentAlert()) === 0) Pasteboard.copy(lines.join("\n"));
 }
 
@@ -1305,7 +1328,7 @@ const str = (v) => (typeof v === "string" ? v : "");
 async function alertSignIn() {
   for (let tries = 0; tries < 3; tries++) {
     const a = new Alert();
-    a.title = "Sign in to Nuvio (v16)";
+    a.title = `Sign in to Nuvio (v${VERSION})`;
     a.message = "Your password goes straight to Nuvio and isn't saved. Only a login pass is kept, so the widgets stay signed in.";
     a.addTextField("Email");
     a.addSecureTextField("Password");
@@ -1384,17 +1407,19 @@ async function main() {
   if (!s) { if (!(await signInFlow())) return Script.complete(); await diagnose(); }
   else {
     const a = new Alert();
-    a.title = "Nuvio Up Next (v16)";
+    a.title = `Nuvio Up Next (v${VERSION})`;
     a.message = `Signed in · profile: ${s.profileName || s.profile || 1}`;
     a.addAction("Preview widget");
     a.addAction("Switch profile");
     a.addDestructiveAction("Sign out");
     a.addAction("Check connection");
     a.addAction("Preview lock screen");
+    a.addAction("Check for update");
     a.addCancelAction("Close");
     const i = await a.presentSheet();
     if (i === 3) { await diagnose(); return Script.complete(); }
     if (i === 4) { await previewLock(); return Script.complete(); }
+    if (i === 5) { const v = await selfUpdate(true); const x = new Alert(); x.title = v ? `Updated to v${v}` : `You're on the latest (v${VERSION})`; x.message = v ? "Run the script again to use it. Widgets pick it up on their next refresh." : ""; x.addAction("OK"); await x.presentAlert(); return Script.complete(); }
     if (i === 1) { try { const live = await liveSession(); await chooseProfile(live); writeSession(live); } catch (e) {} }
     else if (i === 2) {
       try { const live = await liveSession(); await nuvioReq("/auth/v1/logout", {}, live.access_token); } catch (e) {}
