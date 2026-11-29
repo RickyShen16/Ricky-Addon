@@ -34,7 +34,7 @@ const GLASS_SAFE = true;
 // | "inkRed" (the koi + blossom painting on deep red, centred live text, clock countdown)
 // | "blade" (deep red, koi, a katana down the middle; condensed numeral)
 // | "kingyo2" (vol. 11 cover style: fat vermilion/white kingyo, water droplets, red logo, katana hilt)
-const SMALL_STYLE = "koi";
+const SMALL_STYLE = "blade";
 
 // ---------- storage ----------
 const fm = FileManager.local();
