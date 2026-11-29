@@ -650,6 +650,17 @@ async function drawSmallFlat(d) {
   flatText(ctx, sc, S, "#f4efe7", INKC, 12);
   return ctx.getImage();
 }
+// FLAT BLACK: the flat poster inverted. Black field, solid red disc, white katana, white + red koi.
+async function drawSmallFlatBlack(d) {
+  const S = 170, ctx = ctxOf(S, S), sc = d.sc, RED = "#d0161e", INKC = "#0b0809", BONE = "#f4efe7";
+  ctx.setFillColor(col(INKC)); ctx.fillRect(new Rect(0, 0, S, S));
+  circle(ctx, 150, 70, 62, col(RED));
+  katanaSil(ctx, 74, 168, 178, -4, 0.3, BONE, INKC);
+  koiSil(ctx, 138, 70, 2.4, 1.3, col(BONE), col(INKC));
+  koiSil(ctx, 124, 146, -0.5, 0.95, col(RED), col(INKC));
+  flatText(ctx, sc, S, BONE, RED, 12);
+  return ctx.getImage();
+}
 async function drawSmallSun(d) {
   const S = 170, ctx = ctxOf(S, S), sc = d.sc, RED = "#e01a22", INKC = "#0b0809", BONE = "#f4efe7";
   ctx.setFillColor(col(INKC)); ctx.fillRect(new Rect(0, 0, S, S));
@@ -663,6 +674,7 @@ async function drawSmallSun(d) {
 
 async function drawSmall(d) {
   if (SMALL_STYLE === "flat") return drawSmallFlat(d);
+  if (SMALL_STYLE === "flatBlack") return drawSmallFlatBlack(d);
   if (SMALL_STYLE === "sun") return drawSmallSun(d);
   if (SMALL_STYLE === "blade") return drawSmallBlade(d);
   if (SMALL_STYLE === "inkRed" && ART_RED) return drawSmallInkRed(d);
