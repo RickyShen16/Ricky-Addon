@@ -29,6 +29,7 @@ const GLASS_SAFE = true;
 // | "kingyo" (drawn goldfish circling the number) | "wave" (seigaiha wave pattern + katana slash)
 // | "koi" (orange/white/blue goldfish streaming through night water) | "asanoha" (hemp-leaf pattern + eclipse)
 // | "koislash" (Koi + seigaiha waves + a katana slash through the water)
+// | "sumi" (ink: katana + red/white/black goldfish, maple leaves, distressed serif number)
 // | "kingyo2" (vol. 11 cover style: fat vermilion/white kingyo, water droplets, red logo, katana hilt)
 const SMALL_STYLE = "koi";
 
@@ -452,7 +453,82 @@ async function drawSmallKingyo2(d) {
   return ctx.getImage();
 }
 
+// ---- SUMI: ink-wash katana + goldfish, merged from the two reference mock-ups ----
+const rot = (cx, cy, a) => (x, y) => [cx + x * Math.cos(a) - y * Math.sin(a), cy + x * Math.sin(a) + y * Math.cos(a)];
+function inkFish(ctx, cx, cy, ang, sc, kind) {
+  const R = (x, y) => new Point(cx + (x * Math.cos(ang) - y * Math.sin(ang)) * sc, cy + (x * Math.sin(ang) + y * Math.cos(ang)) * sc);
+  const shape = (pts, color) => { const p = new Path(); p.move(R(...pts[0])); for (let i = 1; i < pts.length; i += 3) p.addCurve(R(...pts[i + 2]), R(...pts[i]), R(...pts[i + 1])); p.closeSubpath(); ctx.addPath(p); ctx.setFillColor(color); ctx.fillPath(); };
+  const dot = (x, y, r, c) => { const q = R(x, y); circle(ctx, q.x, q.y, r * sc, c); };
+  const P = { red: ["#d8402a", "#b4321f", 0.75, "#ff8a6a"], white: ["#e9e4da", "#bdb6aa", 0.6, "#ffffff"], black: ["#57504f", "#6e6766", 0.7, "#b0a8a6"] }[kind];
+  // long trailing veil tail + rays
+  shape([[-7, 0], [-16, -3], [-30, -18], [-38, -14], [-31, -6], [-30, 0], [-17, -1]], col(P[1], P[2]));
+  shape([[-7, 0], [-16, 3], [-30, 18], [-38, 14], [-31, 6], [-30, 0], [-17, 1]], col(P[1], P[2]));
+  for (const yy of [-12, -6, 0, 6, 12]) { const l = new Path(); l.move(R(-9, yy * 0.15)); l.addLine(R(-34, yy)); ctx.addPath(l); ctx.setStrokeColor(col(P[3], 0.3)); ctx.setLineWidth(0.45 * sc); ctx.strokePath(); }
+  shape([[1, -5], [-2, -13], [-8, -15], [-7, -10], [-5, -7], [-3, -6], [-1, -5]], col(P[1], P[2]));
+  shape([[1, 5], [-1, 10], [-6, 12], [-5, 8], [-4, 7], [-2, 6], [0, 5]], col(P[1], P[2]));
+  shape([[11, 0], [10, -7], [-2, -7.5], [-9, -1], [-11, -0.5], [-11, 0.5], [-9, 1], [-2, 7.5], [10, 7], [11, 0]], col(P[0]));
+  for (let i = 0; i < 7; i++) dot(-4 + i * 2.2, -1 + (i % 2 ? 2 : -2), 0.9, col(P[3], 0.35));   // scale glints
+  dot(6.5, -1.8, 1.4, col("#0b0a0b")); dot(6, -2.4, 0.5, col("#ffffff", 0.8));
+}
+function mapleLeaf(ctx, cx, cy, r, a, c) {
+  const pts = []; for (let i = 0; i < 10; i++) { const ang = a + (i * Math.PI) / 5 - Math.PI / 2, rr2 = i % 2 ? r * 0.42 : r * (i === 0 ? 1.1 : 0.95); pts.push([cx + rr2 * Math.cos(ang), cy + rr2 * Math.sin(ang)]); }
+  poly(ctx, pts, c);
+  const st = new Path(); st.move(new Point(cx, cy)); st.addLine(new Point(cx + r * 0.9 * Math.cos(a + Math.PI / 2), cy + r * 0.9 * Math.sin(a + Math.PI / 2))); ctx.addPath(st); ctx.setStrokeColor(c); ctx.setLineWidth(0.8); ctx.strokePath();
+}
+function katanaDiag(ctx, ax, ay, bx, by, tsubaT) {
+  // blade from the guard (at tsubaT along a→b) to the tip b; hilt from a to the guard
+  const ang = Math.atan2(by - ay, bx - ax), L = Math.hypot(bx - ax, by - ay), g = L * tsubaT, T = rot(ax, ay, ang);
+  // blade: spine + edge, a light bevel line, tapered tip
+  poly(ctx, [T(g, -3.2), T(L - 10, -3.2), T(L, 0.5), T(L - 10, 3.6), T(g, 3.6)], col("#8e8a86"));
+  poly(ctx, [T(g, -3.2), T(L - 10, -3.2), T(L - 2, -0.6), T(g, -0.6)], col("#d9d5cf"));
+  poly(ctx, [T(g, 1.6), T(L - 10, 1.6), T(L - 4, 0.9), T(g, 2.2)], col("#ffffff", 0.35));
+  // habaki (collar) + tsuba (guard, seen at an angle)
+  poly(ctx, [T(g - 1, -4.5), T(g + 7, -4.5), T(g + 7, 4.5), T(g - 1, 4.5)], col("#c9a65a"));
+  const [tx, ty] = T(g - 3, 0);
+  for (const [r, c, w] of [[13, "#3a3536", 4.5], [13, "#6f6866", 1.2], [8, "#2a2627", 3]]) { ctx.setStrokeColor(col(c)); ctx.setLineWidth(w); const e = new Path(); const pts = []; for (let i = 0; i <= 36; i++) { const t = (i / 36) * Math.PI * 2; pts.push(T(g - 3 + 2.2 * Math.cos(t), r * Math.sin(t))); } e.move(new Point(...pts[0])); for (const q of pts.slice(1)) e.addLine(new Point(...q)); ctx.addPath(e); ctx.strokePath(); }
+  // tsuka (hilt): dark wrap with pale diamonds
+  poly(ctx, [T(0, -4.6), T(g - 6, -4.2), T(g - 6, 4.2), T(0, 4.6)], col("#151213"));
+  for (let x = 4; x < g - 10; x += 8.4) poly(ctx, [T(x + 1.2, 0), T(x + 4.2, -2.5), T(x + 7.2, 0), T(x + 4.2, 2.5)], col("#b8ae9c", 0.6));
+  poly(ctx, [T(-3, -5), T(1, -5), T(1, 5), T(-3, 5)], col("#c9a65a"));
+}
+async function drawSmallSumi(d) {
+  const S = 170, ctx = ctxOf(S, S), sc = d.sc, INKBG = "#0b0a0b", BONE = "#e9e4da";
+  ctx.setFillColor(col(INKBG)); ctx.fillRect(new Rect(0, 0, S, S));
+  // ink-wash clouds + paper grain
+  for (let i = 0; i < 16; i++) { const x = rnd(i + 800) * S, y = rnd(i + 830) * S, r = 14 + rnd(i + 860) * 34; circle(ctx, x, y, r, col("#ffffff", 0.015 + rnd(i + 890) * 0.025)); }
+  for (const [x, y, r] of [[150, 150, 26], [132, 160, 18], [164, 128, 16], [116, 22, 14], [134, 14, 18]]) circle(ctx, x, y, r, col("#9a9490", 0.09));
+  // faint torii behind everything
+  const tc = col("#ffffff", 0.05);
+  rr(ctx, 96, 34, 70, 5, 2, tc); rr(ctx, 102, 44, 58, 3, 1, tc); rr(ctx, 106, 36, 5, 70, 1, tc); rr(ctx, 151, 36, 5, 70, 1, tc);
+  // ink waves (concentric arcs) bottom-right
+  for (const [cx, cy] of [[120, 170], [150, 160], [170, 176], [96, 182]]) for (let k = 0; k < 4; k++) { const p = new Path(); const pts = []; for (let i = 0; i <= 20; i++) { const t = Math.PI + (i / 20) * Math.PI; pts.push(new Point(cx + (14 - k * 3.4) * Math.cos(t), cy + (14 - k * 3.4) * Math.sin(t))); } p.move(pts[0]); for (const q of pts.slice(1)) p.addLine(q); ctx.addPath(p); ctx.setStrokeColor(col("#d9d5cf", 0.22 - k * 0.04)); ctx.setLineWidth(1); ctx.strokePath(); }
+  // katana: hilt low, blade cutting up to the top-right
+  katanaDiag(ctx, 104, 182, 182, -8, 0.36);
+  // goldfish: red up top, white across the blade, black low
+  inkFish(ctx, 74, 20, 0.15, 0.9, "red");
+  inkFish(ctx, 146, 96, -Math.PI * 0.62, 0.85, "white");
+  inkFish(ctx, 82, 150, -0.35, 0.75, "black");
+  // maple leaves + bubbles
+  [[124, 10, 5.5, 0.4], [166, 60, 4.5, 1.2], [112, 126, 5, 2.1], [160, 112, 4, 0.9], [56, 132, 3.6, 2.6]].forEach(([x, y, r, a]) => mapleLeaf(ctx, x, y, r, a, col("#c8322a", 0.95)));
+  [[100, 40, 3.4], [138, 52, 2.6], [96, 70, 2], [166, 30, 2.4], [128, 98, 1.8]].forEach(([x, y, r]) => { circle(ctx, x, y, r, col("#000000", 0.3)); circle(ctx, x, y, r, col("#ffffff", 0.7), false, 0.6); circle(ctx, x - r * 0.35, y - r * 0.35, r * 0.25, col("#ffffff", 0.85)); });
+  // checker block bottom-left, vertical red logo top-left
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) { ctx.setFillColor(col((i + j) % 2 ? "#2a2627" : BONE, (i + j) % 2 ? 1 : 0.8)); ctx.fillRect(new Rect(4 + j * 5.5, 140 + i * 5.5, 5.5, 5.5)); }
+  [..."カグラバチ"].forEach((ch, i) => txt(ctx, ch, 4, 10 + i * 15, 16, Font.heavySystemFont(11.5), col("#d8402a"), "center"));
+  // chapter block: spaced serif, distressed bone-white numeral, thin red progress line
+  const X = 24;
+  txt(ctx, "C H A P T E R", X + 1, 38, 120, new Font("Georgia", 7.5), col(BONE, 0.85));
+  txt(ctx, String(sc.last.num), X - 2, 46, 130, new Font("Georgia-Bold", 44), col(BONE));
+  for (let i = 0; i < 70; i++) circle(ctx, X + rnd(i + 1200) * 88, 54 + rnd(i + 1300) * 40, 0.3 + rnd(i + 1400) * 0.9, col(INKBG, 0.85));   // worn print
+  const nx = sc.state === "break" ? "B R E A K   W E E K ?" : `N E X T  ·  C H  ${sc.nextNum}`;
+  txt(ctx, nx, X + 1, 100, 140, new Font("Georgia", 7.5), col(BONE, 0.85));
+  rr(ctx, X + 1, 113, 78, 1.2, 0.6, col(BONE, 0.25)); rr(ctx, X + 1, 113, Math.max(2, 78 * sc.frac), 1.2, 0.6, col("#d8402a"));
+  txt(ctx, sc.state === "wait" ? countdown(sc.next - Date.now()) : sc.state === "due" ? "ANY MOMENT" : "", X + 1, 118, 90, Font.heavySystemFont(7.5), col("#d8402a"));
+  if (sc.isNew) { rr(ctx, X, 24, 30, 12, 6, col("#d8402a")); txt(ctx, "NEW", X, 25.5, 30, Font.heavySystemFont(7.5), col("#ffffff"), "center"); }
+  return ctx.getImage();
+}
+
 async function drawSmall(d) {
+  if (SMALL_STYLE === "sumi") return drawSmallSumi(d);
   if (SMALL_STYLE === "koislash") return drawSmallKoiSlash(d);
   if (SMALL_STYLE === "kingyo2") return drawSmallKingyo2(d);
   if (SMALL_STYLE === "koi") return drawSmallKoi(d);
