@@ -1195,7 +1195,8 @@ async function selfUpdate(force) {
     let code = await r.loadString();
     const m = code.match(/const VERSION = (\d+);/);
     if (!m || parseInt(m[1], 10) <= VERSION || !code.includes("async function buildWidget")) return null;
-    if (TMDB_KEY) code = code.replace('const TMDB_KEY = "";', `const TMDB_KEY = "${TMDB_KEY}";`);
+    const blank = "const TMDB_KEY = " + '""' + ";";   // built in pieces so filling in the key never touches this line
+    if (TMDB_KEY) code = code.replace(blank, "const TMDB_KEY = " + JSON.stringify(TMDB_KEY) + ";");
     let fmx = FileManager.local();
     try { const c = FileManager.iCloud(); if (module.filename.startsWith(c.documentsDirectory())) fmx = c; } catch (e) {}
     fmx.writeString(module.filename, code);
