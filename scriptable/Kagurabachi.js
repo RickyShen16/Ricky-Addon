@@ -33,6 +33,7 @@ const GLASS_SAFE = true;
 // | "inkKatana" / "inkKingyo" (your two reference paintings, text redrawn live on top)
 // | "inkRed" (the koi + blossom painting on deep red, centred live text, clock countdown)
 // | "blade" (deep red, koi, a katana down the middle; condensed numeral)
+// | "flat" (solid crimson poster: black katana + koi silhouettes) | "sun" (black + solid red sun + white koi)
 // | "kingyo2" (vol. 11 cover style: fat vermilion/white kingyo, water droplets, red logo, katana hilt)
 const SMALL_STYLE = "blade";
 
@@ -607,7 +608,62 @@ async function drawSmallBlade(d) {
   return ctx.getImage();
 }
 
+// ---- FLAT / SOLID: no textures, only clean filled shapes in saturated solid colours ----
+function koiSil(ctx, cx, cy, ang, sc, color, eye) {
+  const R = (x, y) => new Point(cx + (x * Math.cos(ang) - y * Math.sin(ang)) * sc, cy + (x * Math.sin(ang) + y * Math.cos(ang)) * sc);
+  const shape = (pts) => { const p = new Path(); p.move(R(...pts[0])); for (let i = 1; i < pts.length; i += 3) p.addCurve(R(...pts[i + 2]), R(...pts[i]), R(...pts[i + 1])); p.closeSubpath(); ctx.addPath(p); ctx.setFillColor(color); ctx.fillPath(); };
+  shape([[-8, 0], [-16, -3], [-28, -16], [-36, -14], [-29, -6], [-27, 0], [-17, -1]]);
+  shape([[-8, 0], [-16, 3], [-28, 16], [-36, 14], [-29, 6], [-27, 0], [-17, 1]]);
+  shape([[2, -6], [-1, -14], [-8, -16], [-7, -11], [-5, -8], [-3, -7], [-1, -6]]);
+  shape([[2, 6], [0, 11], [-6, 13], [-5, 9], [-4, 8], [-2, 7], [0, 6]]);
+  shape([[13, 0], [12, -8], [-2, -9], [-10, -2], [-12, -0.5], [-12, 0.5], [-10, 2], [-2, 9], [12, 8], [13, 0]]);
+  if (eye) { const e = R(8, -2.5); circle(ctx, e.x, e.y, 1.6 * sc, eye); }
+}
+function katanaSil(ctx, ax, ay, bx, by, guardT, color, edge) {
+  const ang = Math.atan2(by - ay, bx - ax), L = Math.hypot(bx - ax, by - ay), g = L * guardT, T = rot(ax, ay, ang);
+  poly(ctx, [T(0, -4.2), T(g - 4, -4.2), T(g - 4, 4.2), T(0, 4.2)], col(color));                          // hilt
+  poly(ctx, [T(g - 4, -10), T(g + 1, -10), T(g + 1, 10), T(g - 4, 10)], col(color));                       // guard
+  poly(ctx, [T(g + 1, -3), T(L - 12, -3), T(L, 1), T(L - 12, 3.4), T(g + 1, 3.4)], col(color));          // blade
+  if (edge) poly(ctx, [T(g + 3, 2.2), T(L - 12, 2.2), T(L - 1.5, 0.9), T(L - 12, 3.4), T(g + 3, 3.4)], col(edge));
+  for (let x = 4; x < g - 9; x += 7) poly(ctx, [T(x + 1, 0), T(x + 3.5, -2.3), T(x + 6, 0), T(x + 3.5, 2.3)], col(edge || "#ffffff", 0.9)); // wrap diamonds
+}
+function flatText(ctx, sc, S, fg, accent, x0) {
+  const sp = (t) => t.split("").join(" ");
+  txt(ctx, "カグラバチ", x0, 12, 140, Font.heavySystemFont(13), col(fg));
+  txt(ctx, sp("KAGURABACHI"), x0 + 1, 29, 140, Font.heavySystemFont(6), col(fg, 0.8));
+  txt(ctx, "CHAPTER", x0 + 1, 62, 100, Font.heavySystemFont(7.5), col(fg, 0.85));
+  txt(ctx, String(sc.last.num), x0 - 2, 68, 130, COND(54), col(fg));
+  const nx = sc.state === "break" ? "BREAK WEEK?" : `NEXT · CH ${sc.nextNum}`;
+  txt(ctx, nx, x0 + 1, 130, 100, Font.heavySystemFont(7.5), col(fg, 0.9));
+  txt(ctx, sc.state === "wait" ? countdown(sc.next - Date.now()) : sc.state === "due" ? "ANY MOMENT" : "", x0 + 1, 141, 100, Font.heavySystemFont(10), col(accent));
+  const BW = 70; rr(ctx, x0 + 1, 157, BW, 3, 1.5, col(fg, 0.25)); rr(ctx, x0 + 1, 157, Math.max(3, BW * sc.frac), 3, 1.5, col(fg));
+  if (sc.isNew) { rr(ctx, x0 + 50, 62, 30, 11, 5.5, col(fg)); txt(ctx, "NEW", x0 + 50, 63.5, 30, Font.heavySystemFont(7), col(accent), "center"); }
+}
+async function drawSmallFlat(d) {
+  const S = 170, ctx = ctxOf(S, S), sc = d.sc, RED = "#c4141b", INKC = "#0d0708";
+  ctx.setFillColor(col(RED)); ctx.fillRect(new Rect(0, 0, S, S));
+  // a big solid black disc bleeding off the right, a white katana cutting across it, a black koi below
+  circle(ctx, 150, 70, 62, col(INKC));
+  katanaSil(ctx, 74, 168, 178, -4, 0.3, "#f4efe7", RED);
+  koiSil(ctx, 138, 70, 2.4, 1.3, col("#f4efe7"), col(INKC));      // white koi on the black disc
+  koiSil(ctx, 124, 146, -0.5, 0.95, col(INKC), col(RED));         // black koi below
+  flatText(ctx, sc, S, "#f4efe7", INKC, 12);
+  return ctx.getImage();
+}
+async function drawSmallSun(d) {
+  const S = 170, ctx = ctxOf(S, S), sc = d.sc, RED = "#e01a22", INKC = "#0b0809", BONE = "#f4efe7";
+  ctx.setFillColor(col(INKC)); ctx.fillRect(new Rect(0, 0, S, S));
+  circle(ctx, 150, 66, 50, col(RED));                                   // solid red sun, bleeding off the right
+  katanaSil(ctx, 112, 178, 178, -6, 0.27, BONE, RED);                  // clean katana line, right side only
+  koiSil(ctx, 146, 70, 2.35, 1.35, col(BONE), col(INKC));              // white koi across the sun
+  koiSil(ctx, 126, 140, -0.6, 0.85, col(RED), col(INKC));              // red koi below
+  flatText(ctx, sc, S, BONE, RED, 12);
+  return ctx.getImage();
+}
+
 async function drawSmall(d) {
+  if (SMALL_STYLE === "flat") return drawSmallFlat(d);
+  if (SMALL_STYLE === "sun") return drawSmallSun(d);
   if (SMALL_STYLE === "blade") return drawSmallBlade(d);
   if (SMALL_STYLE === "inkRed") return drawSmallInkRed(d);
   if (SMALL_STYLE === "inkKatana") return drawSmallInkArt(d, "katana");
@@ -663,18 +719,19 @@ async function drawLarge(d) {
 
   // chapter
   txt(ctx, "LATEST CHAPTER", 20, 118, 200, Font.heavySystemFont(8.5), col(ACCENT));
-  txt(ctx, String(sc.last.num), 15, 128, 200, COND(86), col("#ffffff"));
-  const nx = 20 + String(sc.last.num).length * 39;
-  if (sc.isNew) { rr(ctx, nx, 150, 38, 16, 8, col(ACCENT)); txt(ctx, "NEW", nx, 152, 38, Font.heavySystemFont(9), col("#ffffff"), "center"); }
-  txt(ctx, fmtDay(sc.last.date), nx, 172, 150, Font.heavySystemFont(11), col("#ffffff", 0.9));
-  txt(ctx, `${fmtTime(sc.last.date)} · ${ago(sc.last.date)}`, nx, 188, 150, Font.mediumSystemFont(9.5), col("#ffffff", 0.55));
+  txt(ctx, String(sc.last.num), 15, 132, 200, COND(78), col("#ffffff"));
+  // keep the date column clear of the numeral: real condensed digits run ~0.56em wide (wider on the Mac)
+  const nx = Math.max(176, 26 + String(sc.last.num).length * 0.6 * 78);
+  if (sc.isNew) { rr(ctx, nx + 110, 126, 38, 16, 8, col(ACCENT)); txt(ctx, "NEW", nx + 110, 128, 38, Font.heavySystemFont(9), col("#ffffff"), "center"); }
+  txt(ctx, fmtDay(sc.last.date), nx, 180, 170, Font.heavySystemFont(11), col("#ffffff", 0.9));
+  txt(ctx, `${fmtTime(sc.last.date)} · ${ago(sc.last.date)}`, nx, 195, 170, Font.mediumSystemFont(9.5), col("#ffffff", 0.55));
 
   // weekly rhythm: last 8 Sundays, filled if a chapter dropped that week
-  const RX = 236; txt(ctx, "LAST 8 WEEKS", RX, 176, 110, Font.heavySystemFont(7.5), col("#ffffff", 0.45));
+  const RX = nx; txt(ctx, "LAST 8 WEEKS", RX, 150, 110, Font.heavySystemFont(7.5), col("#ffffff", 0.45));
   for (let i = 0; i < 8; i++) {
     const wEnd = sc.last.date - (7 - i) * 7 * 86400e3 + 3.5 * 86400e3, wStart = wEnd - 7 * 86400e3;
     const hit = d.chapters.some((c) => c.date > wStart && c.date <= wEnd) || i === 7;
-    rr(ctx, RX + i * 13, 192, 9, 9, 2, hit ? col(i === 7 ? ACCENT : "#ffffff", i === 7 ? 1 : 0.85) : col("#ffffff", 0.15));
+    rr(ctx, RX + i * 13, 164, 9, 9, 2, hit ? col(i === 7 ? ACCENT : "#ffffff", i === 7 ? 1 : 0.85) : col("#ffffff", 0.15));
   }
 
   // katana countdown
