@@ -19,7 +19,7 @@
 
 // Version + self-update: every copy (iPhone, Mac) pulls the newest version of this script from
 // the GitHub repo by itself, at most every 3 hours, keeping your TMDB key. No more pasting on the Mac.
-const VERSION = 18;
+const VERSION = 19;
 const UPDATE_URL = "https://raw.githubusercontent.com/RickyShen16/Ricky-Addon/claude/simkl-radar-widget-cvmugs/scriptable/Nuvio%20Up%20Next.js";
 
 // Free TMDB key (themoviedb.org → Settings → API): logos, backdrops, episode names.
@@ -304,8 +304,7 @@ function buildTimeline(progress, history, done) {
 async function buildRows(progress, history, heroId, done, max = 3) {
   const picks = buildTimeline(progress, history, done).filter((e) => e.content_id !== heroId).slice(0, max)
     .map((e) => (e.src === "history" ? { src: "history", h: e.h } : { src: "progress", p: e }));
-  const out = [];
-  for (const it of picks) {
+  return Promise.all(picks.map(async (it) => {
     const x = it.p || it.h;
     const r = { type: x.content_type === "movie" ? "movie" : "series", title: x.title || "", pct: 0, line: "" };
     if (it.p) {
@@ -326,9 +325,8 @@ async function buildRows(progress, history, heroId, done, max = 3) {
       if (d) { r.title = d.name || d.title || r.title; r.poster = d.poster_path ? tmdbImg("w185", d.poster_path) : null; r.backdrop = d.backdrop_path ? tmdbImg(IS_XL ? "w780" : "w300", d.backdrop_path) : null; }
     }
     if (!r.title) r.title = String(x.content_id);
-    out.push(r);
-  }
-  return out;
+    return r;
+  }));
 }
 
 // ---------- drawing helpers ----------
@@ -341,7 +339,29 @@ function text(ctx, t, x, y, w, font, color, align = "left") {
   ctx.drawTextInRect(t, new Rect(x, y, w, 34));
 }
 function rrect(ctx, x, y, w, h, r, color) { const p = new Path(); p.addRoundedRect(new Rect(x, y, w, h), r, r); ctx.addPath(p); ctx.setFillColor(color); ctx.fillPath(); }
-async function loadImage(url) { if (!url) return null; try { return await new Request(url).loadImage(); } catch (e) { return null; } }
+// Pictures are cached on the device: each one is downloaded once, then read from disk. This is what
+// keeps the Mac Extra Large inside Scriptable's time limit ("Received timeout when running script").
+const hashStr = (t) => { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+function imgDir() {
+  const d = local.joinPath(local.documentsDirectory(), "nuvio-img");
+  try { if (!local.fileExists(d)) local.createDirectory(d, true); } catch (e) {}
+  return d;
+}
+function cleanImgCache() {
+  try {
+    const st = readLocal("nuvio-imgclean.json") || {}; if (Date.now() - (st.t || 0) < 86400e3) return;
+    writeLocal("nuvio-imgclean.json", { t: Date.now() });
+    const d = imgDir();
+    for (const f of local.listContents(d)) { const p = local.joinPath(d, f); if (Date.now() - local.modificationDate(p).getTime() > 21 * 86400e3) local.remove(p); }
+  } catch (e) {}
+}
+async function loadImage(url) {
+  if (!url) return null;
+  const p = local.joinPath(imgDir(), hashStr(url) + (/png/i.test(url) ? ".png" : ".jpg"));
+  try { if (local.fileExists(p)) { const im = local.readImage(p); if (im) return im; } } catch (e) {}
+  try { const r = new Request(url); r.timeoutInterval = 8; const im = await r.loadImage(); try { local.writeImage(p, im); } catch (e) {} return im; }
+  catch (e) { return null; }
+}
 function cover(ctx, img, x, y, w, h, focusY = 0.35) {
   const s = Math.max(w / img.size.width, h / img.size.height);
   const iw = img.size.width * s, ih = img.size.height * s;
@@ -822,13 +842,14 @@ function tc(ms) { const t = Math.max(0, Math.round(ms / 1000)), h = Math.floor(t
 // Only fetch what the chosen layout draws: Shatter/Reel use one image per panel (sharp backdrop,
 // poster as backup); Radar needs the round posters. Fewer, lighter fetches = refreshes that finish.
 async function xlImages(c) {
-  c._bd = await loadImage(c.backdrop);
-  if (!c._bd || XL_LAYOUT === "radar") c._poster = await loadImage(c.poster);
-  for (const r of c.rows || []) {
-    if (XL_LAYOUT === "radar") { r._img = await loadImage(r.poster); continue; }
-    r._bd = await loadImage(r.backdrop);
-    if (!r._bd) r._img = await loadImage(r.poster);
-  }
+  await Promise.all([
+    (async () => { c._bd = await loadImage(c.backdrop); if (!c._bd || XL_LAYOUT === "radar") c._poster = await loadImage(c.poster); })(),
+    ...(c.rows || []).map(async (r) => {
+      if (XL_LAYOUT === "radar" && FAMILY !== "large") { r._img = await loadImage(r.poster); return; }
+      r._bd = await loadImage(r.backdrop);
+      if (!r._bd) r._img = await loadImage(r.poster);
+    }),
+  ]);
 }
 
 // ---------------- REEL: a strip of 35mm film running across the desk ----------------
@@ -1226,7 +1247,8 @@ function safeSize(img) {
 function setArt(w, img) {
   if (!GLASS_SAFE) { w.backgroundImage = img; return; }
   w.setPadding(0, 0, 0, 0);
-  const wi = w.addImage(safeSize(img));
+  lastArt = safeSize(img);
+  const wi = w.addImage(lastArt);
   wi.resizable = true;
   wi.applyFillingContentMode();
   wi.centerAlignImage();
@@ -1245,7 +1267,7 @@ async function selfUpdate(force) {
     const stamp = readLocal("nuvio-update.json") || {};
     if (!force && Date.now() - (stamp.t || 0) < 3 * 3600e3) return null;
     writeLocal("nuvio-update.json", { t: Date.now() });
-    const r = new Request(UPDATE_URL + "?t=" + Date.now()); r.timeoutInterval = 10;
+    const r = new Request(UPDATE_URL + "?t=" + Date.now()); r.timeoutInterval = 5;
     let code = await r.loadString();
     const m = code.match(/const VERSION = (\d+);/);
     if (!m || parseInt(m[1], 10) <= VERSION || !code.includes("async function buildWidget")) return null;
@@ -1258,8 +1280,32 @@ async function selfUpdate(force) {
   } catch (e) { return null; }
 }
 
+const sleep = (ms) => new Promise((res) => Timer.schedule(ms, false, () => res("timeout")));
+const LAST_IMG = () => local.joinPath(local.documentsDirectory(), `nuvio-last-${FAMILY}.png`);
+let lastArt = null;
+
+// Safety net: if fetching/drawing runs long, show the last good picture instead of Scriptable's
+// timeout error; the work that did finish (cached pictures, data) makes the next refresh faster.
 async function buildWidget() {
-  await selfUpdate(false);   // takes effect from the next refresh
+  const upd = config.runsInWidget ? selfUpdate(false) : null;   // in parallel; takes effect next refresh
+  cleanImgCache();
+  const budget = IS_XL ? 15000 : 24000;
+  const res = await Promise.race([buildWidgetInner(), sleep(budget)]);
+  if (upd) await Promise.race([upd, sleep(1200)]);
+  if (res !== "timeout") {
+    if (lastArt && !IS_LOCK) { try { local.writeImage(LAST_IMG(), lastArt); } catch (e) {} }
+    return res;
+  }
+  logRun("slow", "ran out of time; showing the last good picture");
+  const w = new ListWidget(); w.setPadding(0, 0, 0, 0); w.backgroundColor = col(BG);
+  w.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000);   // try again soon: pictures are cached now
+  let prev = null; try { if (local.fileExists(LAST_IMG())) prev = local.readImage(LAST_IMG()); } catch (e) {}
+  if (prev && !IS_LOCK) { const wi = w.addImage(prev); wi.resizable = true; wi.applyFillingContentMode(); wi.centerAlignImage(); }
+  else { const t = w.addText("Loading your Nuvio… (first run takes a couple of refreshes)"); t.font = Font.boldSystemFont(11); t.textColor = Color.white(); }
+  return w;
+}
+
+async function buildWidgetInner() {
   const w = new ListWidget();
   w.setPadding(0, 0, 0, 0);
   w.backgroundColor = col(BG);

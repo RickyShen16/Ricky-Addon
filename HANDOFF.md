@@ -45,6 +45,7 @@ The user moved tracking from Simkl to **Nuvio**, using Nuvio's official public A
   - If it works, apply the same fix to the manga widgets.
 - **Self-update (v17+):** `Nuvio Up Next.js` has `const VERSION = N` and pulls the newest copy from this branch's raw GitHub URL every 3 hours, keeping the device's TMDB key. **Bump VERSION on every change you push**, or devices won't update. The Mac XL widget shows `· vN` in its corner.
 - **Mac: use the Large (square) widget via iPhone mirroring, not Extra Large.** Extra Large runs in Scriptable on the Mac itself, which never worked reliably for this user. Large runs on the iPhone (`drawLargeSquare`, v18+).
+- **Mac XL showed "Received timeout when running script"** (Scriptable on the Mac has a short widget time limit). v19: pictures cached on disk (`nuvio-img/`), parallel TMDB + image loads, a 15 s watchdog that shows the last good picture (`nuvio-last-<family>.png`).
 - Still to do: a square Large layout (if wanted), the lock-screen widgets on Nuvio, and the manga widgets.
   Ideas the user liked: live "Now Playing" via tracking events on this repo's addon, and a stats card.
 - Preview: render with the browser shim (scratchpad `nv/run.mjs` pattern), using Nuvio fixtures and real TMDB.
