@@ -19,7 +19,7 @@
 
 // Version + self-update: every copy (iPhone, Mac) pulls the newest version of this script from
 // the GitHub repo by itself, at most every 3 hours, keeping your TMDB key. No more pasting on the Mac.
-const VERSION = 17;
+const VERSION = 18;
 const UPDATE_URL = "https://raw.githubusercontent.com/RickyShen16/Ricky-Addon/claude/simkl-radar-widget-cvmugs/scriptable/Nuvio%20Up%20Next.js";
 
 // Free TMDB key (themoviedb.org → Settings → API): logos, backdrops, episode names.
@@ -34,8 +34,11 @@ const ACCENT = "#ff4b3e";
 const LAYOUT = "slash";
 // Extra large (Mac desktop / iPad): "reel" | "shatter" | "radar"
 const XL_LAYOUT = "shatter";
-const FAMILY = config.runsInWidget ? config.widgetFamily : (Device.isPhone() ? "medium" : "extraLarge");
-const IS_XL = FAMILY === "extraLarge" || FAMILY === "large";
+let FAMILY = config.runsInWidget ? config.widgetFamily : (Device.isPhone() ? "medium" : "extraLarge");
+let IS_XL = FAMILY === "extraLarge" || FAMILY === "large";
+// Large square. On the Mac use THIS (via System Settings > Desktop & Dock > "Use iPhone widgets"):
+// it runs on the iPhone, so it's as reliable as the phone widgets. Phones draw it 364x382, the Mac shows it ~square.
+const LH = Device.isPhone() ? 382 : 364;
 const IS_LOCK = String(FAMILY).startsWith("accessory");
 // Lock screen rectangle: "ticks" (one tick per episode) | "barcode" (matches the home + Mac widgets)
 const LOCK_STYLE = "ticks";
@@ -1135,6 +1138,57 @@ function lockInline(c) {
   return `▶ ${c.title} S${c.showSeason}E${c.showEpisode}${f.info.left ? " · " + hm(f.info.left) + " left" : ""}`;
 }
 
+// ---------------- LARGE SQUARE: Shatter fitted to a square ----------------
+// Top: the hero (backdrop, logo, details, barcode). Bottom: 3 slanted panels with fill-level progress.
+async function drawLargeSquare(c) {
+  const W = 364, H = LH, BGX = "#050304", info = heroInfo(c);
+  const ctx = new DrawContext(); ctx.size = new Size(W, H); ctx.opaque = true; ctx.respectScreenScale = true;
+  ctx.setFillColor(col(BGX)); ctx.fillRect(new Rect(0, 0, W, H));
+  await xlImages(c);
+  // hero
+  const HH = 214;
+  if (c._bd || c._poster) ctx.drawImageInRect(cropTo(c._bd || c._poster, W, HH, 0.3), new Rect(0, 0, W, HH));
+  hgrad(ctx, 0, 260, 0, HH, "#000000", 0.8, 0); vgrad(ctx, 0, W, 100, HH, BGX, 0, 1); vgrad(ctx, 0, W, 0, 40, "#000000", 0.45, 0);
+  rrect(ctx, 20, 25, 7, 7, 3.5, col(ACCENT));
+  text(ctx, info.kick, 33, 21, 200, Font.boldSystemFont(9.5), col("#ffffff", 0.88));
+  text(ctx, `${clock()} · v${VERSION}`, W - 20 - 170, 22, 170, Font.boldSystemFont(8), col("#ffffff", 0.45), "right");
+  await drawLogo(ctx, c, 20, 44, 230, 62, 44);
+  text(ctx, fit(subLine(c, info), 11.5, 310, 0.55), 20, 114, 330, Font.semiboldSystemFont(11.5), col("#ffffff", 0.92));
+  text(ctx, (info.watched ? "✓ " : "") + (leftText(c, info) || " "), 20, 140, 320, Font.heavySystemFont(15), col("#ffffff"));
+  barcode(ctx, 20, 196, 240, barPct(c, info), 48);
+  // panels
+  const PY = HH + 10, rows = (c.rows || []).slice(0, 3), n = rows.length;
+  rrect(ctx, 0, PY - 3, W, 1.6, 0, col(ACCENT));
+  if (!n) { text(ctx, "Nothing else yet", 20, PY + 20, 300, Font.mediumSystemFont(11), col("#ffffff", 0.4)); return ctx.getImage(); }
+  const B = []; for (let i = 0; i <= n; i++) B.push(Math.round((W * i) / n));
+  const SL = 14, PHT = H - PY;
+  rows.forEach((r, i) => {
+    const x0 = B[i], x1 = B[i + 1], img = r._bd || r._img, p = Math.max(0, Math.min(1, r.pct || 0));
+    if (img) ctx.drawImageInRect(cropTo(img, x1 - x0, PHT, 0.3), new Rect(x0, PY, x1 - x0, PHT));
+    else { ctx.setFillColor(col("#21181a")); ctx.fillRect(new Rect(x0, PY, x1 - x0, PHT)); }
+    const ly = PY + Math.round(PHT * (1 - p));
+    if (ly > PY) { ctx.setFillColor(col("#07030a", 0.72)); ctx.fillRect(new Rect(x0, PY, x1 - x0, ly - PY)); }
+    vgrad(ctx, x0, x1, PY, PY + 36, "#000000", 0.5, 0); vgrad(ctx, x0, x1, H - 120, H, "#000000", 0, 0.9);
+    if (p > 0.005 && p < 0.995) {
+      rrect(ctx, x0, ly - 1, x1 - x0, 2, 0, col(ACCENT));
+      const tag = `${Math.round(p * 100)}%`, tw = estW(tag, 9, 0.62) + 12, ty = Math.max(PY + 30, Math.min(ly - 22, H - 92));
+      rrect(ctx, x1 - 18 - tw, ty, tw, 16, 8, col(ACCENT)); text(ctx, tag, x1 - 18 - tw, ty + 2, tw, Font.heavySystemFont(9), col("#ffffff"), "center");
+    }
+  });
+  for (let i = 1; i < n; i++) {
+    const m = B[i], gw = 7;
+    poly(ctx, [[m + SL / 2 - gw, PY], [m + SL / 2 + gw, PY], [m - SL / 2 + gw, H], [m - SL / 2 - gw, H]], col(BGX));
+    poly(ctx, [[m + SL / 2 - 1, PY], [m + SL / 2 + 1, PY], [m - SL / 2 + 1, H], [m - SL / 2 - 1, H]], col("#ffffff", 0.22));
+  }
+  rows.forEach((r, i) => {
+    const x0 = B[i] + (i ? 14 : 16), w = B[i + 1] - x0 - 16;
+    text(ctx, String(i + 2).padStart(2, "0"), x0, PY + 12, 40, Font.boldSystemFont(9), col(ACCENT));
+    text(ctx, fit(r.title.toUpperCase(), 11, w, 0.64), x0, H - 66, w + 40, Font.heavySystemFont(11), col("#ffffff"));
+    text(ctx, fit(r.line, 9, w, 0.5), x0, H - 50, w + 40, Font.mediumSystemFont(9), col("#ffffff", 0.68));
+  });
+  return ctx.getImage();
+}
+
 function messageCard(title, body) {
   const ctx = new DrawContext();
   ctx.size = new Size(W, H); ctx.opaque = true; ctx.respectScreenScale = true;
@@ -1164,7 +1218,7 @@ const GLASS_SAFE = true;
 // iOS/macOS refuse a widget content image with more pixels than the widget, and then quietly
 // show nothing new. Re-draw at a fixed scale that always fits (the Mac XL is the biggest).
 function safeSize(img) {
-  const [pw, ph, k] = IS_XL ? [730, 358, 1.85] : IS_LOCK ? [172, 76, 2] : [338, 158, 2];
+  const [pw, ph, k] = FAMILY === "large" ? [364, LH, 2] : IS_XL ? [730, 358, 1.85] : IS_LOCK ? [172, 76, 2] : [338, 158, 2];
   const c = new DrawContext(); c.size = new Size(Math.round(pw * k), Math.round(ph * k)); c.respectScreenScale = false; c.opaque = !IS_LOCK;
   c.drawImageInRect(img, new Rect(0, 0, Math.round(pw * k), Math.round(ph * k)));
   return c.getImage();
@@ -1240,6 +1294,7 @@ async function buildWidget() {
     if (problem) setArt(w, messageCard(problem[0], problem[1]));
     else {
       const hasRows = card.rows && card.rows.length;
+      if (FAMILY === "large") { setArt(w, await drawLargeSquare(card)); w.url = deepLink(card); return w; }
       if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : drawRadar; setArt(w, await xd(card)); w.url = deepLink(card); return w; }
       const draw = LAYOUT === "classic" ? drawClassic : LAYOUT === "slash" ? drawSlash : LAYOUT === "ticket" ? drawTicket
         : LAYOUT === "shelf" ? drawShelf : LAYOUT === "split" && hasRows ? drawSplit : drawCard;
@@ -1416,11 +1471,13 @@ async function main() {
     a.addAction("Check connection");
     a.addAction("Preview lock screen");
     a.addAction("Check for update");
+    a.addAction("Preview Mac Large");
     a.addCancelAction("Close");
     const i = await a.presentSheet();
     if (i === 3) { await diagnose(); return Script.complete(); }
     if (i === 4) { await previewLock(); return Script.complete(); }
     if (i === 5) { const v = await selfUpdate(true); const x = new Alert(); x.title = v ? `Updated to v${v}` : `You're on the latest (v${VERSION})`; x.message = v ? "Run the script again to use it. Widgets pick it up on their next refresh." : ""; x.addAction("OK"); await x.presentAlert(); return Script.complete(); }
+    if (i === 6) { FAMILY = "large"; IS_XL = true; await (await buildWidget()).presentLarge(); return Script.complete(); }
     if (i === 1) { try { const live = await liveSession(); await chooseProfile(live); writeSession(live); } catch (e) {} }
     else if (i === 2) {
       try { const live = await liveSession(); await nuvioReq("/auth/v1/logout", {}, live.access_token); } catch (e) {}
