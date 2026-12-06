@@ -19,7 +19,7 @@
 
 // Version + self-update: every copy (iPhone, Mac) pulls the newest version of this script from
 // the GitHub repo by itself, at most every 3 hours, keeping your TMDB key. No more pasting on the Mac.
-const VERSION = 19;
+const VERSION = 20;
 const UPDATE_URL = "https://raw.githubusercontent.com/RickyShen16/Ricky-Addon/claude/simkl-radar-widget-cvmugs/scriptable/Nuvio%20Up%20Next.js";
 
 // Free TMDB key (themoviedb.org → Settings → API): logos, backdrops, episode names.
@@ -835,8 +835,10 @@ async function drawShelf(c) {
 // =====================================================================
 const XW = 730, XH = 358;
 function xlCtx(bg) { const ctx = new DrawContext(); ctx.size = new Size(XW, XH); ctx.opaque = true; ctx.respectScreenScale = true; ctx.setFillColor(col(bg)); ctx.fillRect(new Rect(0, 0, XW, XH)); return ctx; }
-function hgrad(ctx, x0, x1, y0, y1, hex, fromA, toA) { for (let x = x0; x < x1; x++) { const t = (x - x0) / (x1 - x0); ctx.setFillColor(col(hex, fromA + (toA - fromA) * t)); ctx.fillRect(new Rect(x, y0, 1, y1 - y0)); } }
-function vgrad(ctx, x0, x1, y0, y1, hex, fromA, toA) { for (let y = y0; y < y1; y++) { const t = (y - y0) / (y1 - y0); ctx.setFillColor(col(hex, fromA + (toA - fromA) * t)); ctx.fillRect(new Rect(x0, y, x1 - x0, 1)); } }
+// Gradients are drawn as thin strips; on the Mac XL every native call counts, so use 3pt strips there.
+const GSTEP = () => (FAMILY === "extraLarge" ? 3 : 1);
+function hgrad(ctx, x0, x1, y0, y1, hex, fromA, toA) { const st = GSTEP(); for (let x = x0; x < x1; x += st) { const t = (x - x0) / (x1 - x0); ctx.setFillColor(col(hex, fromA + (toA - fromA) * t)); ctx.fillRect(new Rect(x, y0, st, y1 - y0)); } }
+function vgrad(ctx, x0, x1, y0, y1, hex, fromA, toA) { const st = GSTEP(); for (let y = y0; y < y1; y += st) { const t = (y - y0) / (y1 - y0); ctx.setFillColor(col(hex, fromA + (toA - fromA) * t)); ctx.fillRect(new Rect(x0, y, x1 - x0, st)); } }
 function clock() { const d = new Date(), D = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][d.getDay()], M = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"][d.getMonth()]; return `${D} ${d.getDate()} ${M} · ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; }
 function tc(ms) { const t = Math.max(0, Math.round(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s2 = t % 60; return `${h}:${String(m).padStart(2, "0")}:${String(s2).padStart(2, "0")}`; }
 // Only fetch what the chosen layout draws: Shatter/Reel use one image per panel (sharp backdrop,
@@ -1289,7 +1291,8 @@ let lastArt = null;
 async function buildWidget() {
   const upd = config.runsInWidget ? selfUpdate(false) : null;   // in parallel; takes effect next refresh
   cleanImgCache();
-  const budget = IS_XL ? 15000 : 24000;
+  // Scriptable on the Mac allows widgets only a few seconds; stay well inside it.
+  const budget = FAMILY === "extraLarge" ? (config.runsInWidget ? 7000 : 60000) : 20000;
   const res = await Promise.race([buildWidgetInner(), sleep(budget)]);
   if (upd) await Promise.race([upd, sleep(1200)]);
   if (res !== "timeout") {
@@ -1301,7 +1304,8 @@ async function buildWidget() {
   w.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000);   // try again soon: pictures are cached now
   let prev = null; try { if (local.fileExists(LAST_IMG())) prev = local.readImage(LAST_IMG()); } catch (e) {}
   if (prev && !IS_LOCK) { const wi = w.addImage(prev); wi.resizable = true; wi.applyFillingContentMode(); wi.centerAlignImage(); }
-  else { const t = w.addText("Loading your Nuvio… (first run takes a couple of refreshes)"); t.font = Font.boldSystemFont(11); t.textColor = Color.white(); }
+  else if (!IS_LOCK) setArt(w, messageCard("Loading your Nuvio…", "Saving pictures. Open Scriptable on this device and run the script once to finish faster."));
+  else { const t = w.addText("Nuvio: loading…"); t.font = Font.boldSystemFont(11); }
   return w;
 }
 
