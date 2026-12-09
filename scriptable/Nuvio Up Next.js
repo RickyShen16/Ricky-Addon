@@ -841,7 +841,7 @@ const XW = 730, XH = 358;
 function xlCtx(bg) { const ctx = new DrawContext(); ctx.size = new Size(XW, XH); ctx.opaque = true; ctx.respectScreenScale = !LOWRES; ctx.setFillColor(col(bg)); ctx.fillRect(new Rect(0, 0, XW, XH)); return ctx; }
 // Gradients are drawn as thin strips; on the Mac XL every native call counts, so use 3pt strips there.
 const GSTEP = () => (FAMILY === "extraLarge" ? 3 : 1);
-function hgrad(ctx, x0, x1, y0, y1, hex, fromA, toA) { const st = GSTEP(); for (let x = x0; x < x1; x += st) { const t = (x - x0) / (x1 - x0); ctx.setFillColor(col(hex, fromA + (toA - fromA) * t)); ctx.fillRect(new Rect(x, y0, st, y1 - y0)); } }
+function hgrad(ctx, x0, x1, y0, y1, hex, fromA, toA) { const st = GSTEP(); x0 = Math.round(x0); for (let x = x0; x < x1; x += st) { const t = (x - x0) / (x1 - x0); ctx.setFillColor(col(hex, fromA + (toA - fromA) * t)); ctx.fillRect(new Rect(x, y0, st, y1 - y0)); } }
 function vgrad(ctx, x0, x1, y0, y1, hex, fromA, toA) { const st = GSTEP(); for (let y = y0; y < y1; y += st) { const t = (y - y0) / (y1 - y0); ctx.setFillColor(col(hex, fromA + (toA - fromA) * t)); ctx.fillRect(new Rect(x0, y, x1 - x0, st)); } }
 function clock() { const d = new Date(), D = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][d.getDay()], M = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"][d.getMonth()]; return `${D} ${d.getDate()} ${M} · ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; }
 function tc(ms) { const t = Math.max(0, Math.round(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s2 = t % 60; return `${h}:${String(m).padStart(2, "0")}:${String(s2).padStart(2, "0")}`; }
@@ -1380,24 +1380,84 @@ function flaps(ctx, t, x, y, cw, chh, color, max) {
     if (s2[i] !== " ") text(ctx, s2[i], cx, y + (chh - chh * 0.62) / 2 - 1, cw, Font.heavySystemFont(chh * 0.62), col(color), "center");
   }
 }
+function dur0(c) { return c.duration > 0 && c.position >= 0; }
+function plane(ctx, cx, cy, sz, color) {   // small jet pointing right
+  const k = sz / 20, P = (x, y) => new Point(cx + x * k, cy + y * k), p = new Path();
+  p.move(P(10, 0)); p.addLine(P(6, -1.6)); p.addLine(P(1, -1.6)); p.addLine(P(-4, -9)); p.addLine(P(-6.5, -9)); p.addLine(P(-3, -1.6));
+  p.addLine(P(-8, -1.6)); p.addLine(P(-10, -5)); p.addLine(P(-11.5, -5)); p.addLine(P(-10, 0)); p.addLine(P(-11.5, 5)); p.addLine(P(-10, 5));
+  p.addLine(P(-8, 1.6)); p.addLine(P(-3, 1.6)); p.addLine(P(-6.5, 9)); p.addLine(P(-4, 9)); p.addLine(P(1, 1.6)); p.addLine(P(6, 1.6)); p.closeSubpath();
+  ctx.addPath(p); ctx.setFillColor(col(color)); ctx.fillPath();
+}
+// flight path: dotted route from origin to destination, solid where flown, jet at the current spot
+function route(ctx, x, y, w, pct, color, sz = 16, dim = 0.22) {
+  const px = x + w * Math.max(0, Math.min(1, pct));
+  for (let dx = 0; dx < w; dx += 7) rrect(ctx, x + dx, y - 1, 3.5, 2, 1, col("#ffffff", dim));
+  rrect(ctx, x, y - 1.25, Math.max(0, px - x), 2.5, 1.25, col(color));
+  const dot = (cx, filled) => { const e = new Path(); e.addEllipse(new Rect(cx - 4, y - 4, 8, 8)); ctx.addPath(e); ctx.setFillColor(col(filled ? color : "#3a3a40")); ctx.fillPath(); };
+  dot(x, true); dot(x + w, pct >= 1);
+  if (pct < 1) plane(ctx, px, y, sz, "#ffffff");
+}
+function flapTime(ms) { const m = Math.max(0, Math.round(ms / 60000)); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`; }
+
 async function drawDepartures(c) {
-  const AMB = "#f5b83d", ctx = xlCtx("#0c0c0f"), info = heroInfo(c), st = heroStatus(c, info); await xlImages(c);
+  const AMB = "#f5b83d", BG = "#0b0b0e", ctx = xlCtx(BG), info = heroInfo(c), st = heroStatus(c, info); await xlImages(c);
   const lg = await heroLogo(c);
-  text(ctx, "N U V I O   ·   D E P A R T U R E S", 24, 18, 400, Font.heavySystemFont(10), col(AMB));
-  text(ctx, `${clock()} · v${VERSION}`, XW - 24 - 220, 19, 220, Font.boldSystemFont(8.5), col("#ffffff", 0.4), "right");
-  const hy = 40;
-  ["TITLE", "STATUS", "TIME LEFT", "PROGRESS"].forEach((h, i) => text(ctx, h, [24, 254, 440, 560][i], hy, 120, Font.boldSystemFont(8), col("#ffffff", 0.4)));
-  rrect(ctx, 24, hy + 16, XW - 48, 1, 0, col("#ffffff", 0.12));
-  const items = [{ title: c.title, logo: lg, status: info.watched ? "FINISHED" : info.upNext ? `NEXT E${c.showEpisode}` : `PLAYING ${Math.round(info.pct * 100)}%`, left: info.watched ? "--" : info.left ? short_(info.left).toUpperCase() : "--", pct: st.pct, done: info.watched, now: true }]
-    .concat((c.rows || []).slice(0, 3).map((r) => { const left = (r.line.match(/(\d+h \d+m|\d+m) left/) || [])[1]; return { title: r.title, logo: r._logo, status: r.done ? "FINISHED" : `PAUSED ${Math.round((r.pct || 0) * 100)}%`, left: r.done ? "--" : left ? left.toUpperCase() : "--", pct: r.done ? 1 : r.pct || 0, done: r.done }; }));
-  items.forEach((it, i) => {
-    const y = hy + 28 + i * 70;
-    if (it.now) { rrect(ctx, 14, y - 6, XW - 28, 62, 8, col("#ffffff", 0.05)); rrect(ctx, 14, y - 6, 4, 62, 2, col(ACCENT)); }
-    logoIn(ctx, it.logo, it.title, 24, y, 200, 48, 24);
-    flaps(ctx, it.status, 254, y + 12, 13, 24, it.done ? "#9be59b" : it.now ? AMB : "#ffffff", 12);
-    flaps(ctx, it.left, 440, y + 12, 13, 24, "#ffffff", 7);
-    bar(ctx, 560, y + 21, XW - 24 - 560, 6, it.pct, it.done ? "#9be59b" : ACCENT);
-    if (it.now) text(ctx, "NOW", XW - 24 - 40, y + 32, 40, Font.heavySystemFont(8), col(ACCENT), "right");
+  const bd = c.backdrop ? await loadImage(c.backdrop) : null;
+  // header
+  plane(ctx, 32, 23, 14, AMB);
+  text(ctx, "D E P A R T U R E S", 46, 16, 300, Font.heavySystemFont(10), col(AMB));
+  text(ctx, `${clock()} · v${VERSION}`, XW - 22 - 220, 17, 220, Font.boldSystemFont(8.5), col("#ffffff", 0.4), "right");
+
+  // NOW BOARDING hero panel
+  const HX = 14, HY = 38, HW = XW - 28, HH = 176;
+  rrect(ctx, HX, HY, HW, HH, 12, col("#16161b"));
+  if (bd) {
+    const bw = Math.round(HW * 0.58), bx = HX + HW - bw;
+    ctx.drawImageInRect(cropTo(bd, bw, HH, 0.3), new Rect(bx, HY, bw, HH));
+    hgrad(ctx, bx, bx + bw * 0.75, HY, HY + HH, "#16161b", 1, 0);
+    vgrad(ctx, bx, bx + bw, HY + HH - 50, HY + HH, "#16161b", 0, 0.85);
+  }
+  rrect(ctx, HX, HY, 4, HH, 2, col(info.watched ? "#9be59b" : ACCENT));
+  // boarding tag
+  const tag = info.watched ? "LANDED" : info.upNext ? "NEXT FLIGHT" : "NOW BOARDING";
+  const tw = estW(tag, 9, 0.62) + 22;
+  rrect(ctx, HX + 22, HY + 16, tw, 18, 9, col(info.watched ? "#9be59b" : ACCENT));
+  text(ctx, tag, HX + 22, HY + 19.5, tw, Font.heavySystemFont(9), col(info.watched ? "#0b0b0e" : "#ffffff"), "center");
+  const gate = c.type === "series" && c.showSeason != null ? `GATE S${c.showSeason} · E${c.showEpisode}` : "GATE FILM";
+  text(ctx, gate, HX + 30 + tw, HY + 19.5, 200, Font.heavySystemFont(9), col(AMB));
+  logoIn(ctx, lg, c.title, HX + 22, HY + 42, 250, 66, 40);
+  text(ctx, fit(subLine(c, info), 10.5, 280, 0.55), HX + 22, HY + 114, 300, Font.semiboldSystemFont(10.5), col("#ffffff", 0.7));
+  // big flaps: status + time left
+  const big = info.watched ? "100%" : info.upNext ? `E${c.showEpisode} NEXT` : `${Math.round(info.pct * 100)}%`;
+  const left = info.watched ? "DONE" : dur0(c) ? flapTime(c.duration - c.position) : "--";
+  text(ctx, "PROGRESS", HX + HW - 250, HY + 18, 120, Font.boldSystemFont(7.5), col("#ffffff", 0.55));
+  text(ctx, "TIME LEFT", HX + HW - 128, HY + 18, 120, Font.boldSystemFont(7.5), col("#ffffff", 0.55));
+  flaps(ctx, big, HX + HW - 250, HY + 30, 20, 34, info.watched ? "#9be59b" : AMB, info.upNext ? 7 : 4);
+  flaps(ctx, left, HX + HW - 128, HY + 30, 20, 34, "#ffffff", 5);
+  if (left.includes(":")) text(ctx, "H : MM", HX + HW - 128, HY + 68, 108, Font.boldSystemFont(7), col("#ffffff", 0.35));
+  // flight path across the bottom of the hero
+  const ry = HY + HH - 30, rx = HX + 70, rw = HW - 140;
+  const pos = c.position || 0, dur = c.duration || 0;
+  text(ctx, info.upNext ? "S" + c.showSeason : flapTime(0), HX + 22, ry - 6, 44, Font.heavySystemFont(9), col("#ffffff", 0.75));
+  text(ctx, info.upNext ? `${(c.seen || []).length}/${c.epCount || "?"}` : dur ? flapTime(dur) : "", HX + HW - 66, ry - 6, 44, Font.heavySystemFont(9), col("#ffffff", 0.75), "right");
+  route(ctx, rx, ry, rw, st.pct, info.watched ? "#9be59b" : ACCENT, 20);
+  if (!info.watched && !info.upNext && dur) {
+    const px = rx + rw * st.pct, lbl = flapTime(pos);
+    text(ctx, lbl, px - 30, ry - 24, 60, Font.heavySystemFont(8.5), col("#ffffff"), "center");
+  }
+
+  // other flights
+  const rows = (c.rows || []).slice(0, 3), RY = HY + HH + 10, RH = (XH - RY - 12) / 3;
+  rows.forEach((r, i) => {
+    const y = RY + i * RH, cy = y + RH / 2, rs = rowStatus(r);
+    if (i) rrect(ctx, 22, y, XW - 44, 1, 0, col("#ffffff", 0.07));
+    logoIn(ctx, r._logo, r.title, 26, y + 6, 130, RH - 12, 18);
+    const stt = r.done ? "LANDED" : `PAUSED ${Math.round((r.pct || 0) * 100)}%`;
+    flaps(ctx, stt, 176, cy - 10, 11, 20, r.done ? "#9be59b" : "#ffffff", 10);
+    const lm0 = r.done ? null : (r.line.match(/(?:(\d+)h )?(\d+)m left/) || null);
+    const lm = lm0 ? `${lm0[1] || 0}:${String(lm0[2]).padStart(2, "0")}` : "--";
+    flaps(ctx, lm, 314, cy - 10, 11, 20, "#ffffff", 5);
+    route(ctx, 410, cy, XW - 30 - 410, rs.pct, r.done ? "#9be59b" : ACCENT, 13, 0.16);
   });
   return ctx.getImage();
 }
