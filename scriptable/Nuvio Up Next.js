@@ -19,7 +19,7 @@
 
 // Version + self-update: every copy (iPhone, Mac) pulls the newest version of this script from
 // the GitHub repo by itself, at most every 3 hours, keeping your TMDB key. No more pasting on the Mac.
-const VERSION = 21;
+const VERSION = 22;
 const UPDATE_URL = "https://raw.githubusercontent.com/RickyShen16/Ricky-Addon/claude/simkl-radar-widget-cvmugs/scriptable/Nuvio%20Up%20Next.js";
 
 // Free TMDB key (themoviedb.org → Settings → API): logos, backdrops, episode names.
@@ -40,6 +40,9 @@ let IS_XL = FAMILY === "extraLarge" || FAMILY === "large";
 // it runs on the iPhone, so it's as reliable as the phone widgets. Phones draw it 364x382, the Mac shows it ~square.
 const LH = Device.isPhone() ? 382 : 364;
 const IS_LOCK = String(FAMILY).startsWith("accessory");
+// Mac Extra Large levels (see xlPlan): 0 full, 1 same layout at standard resolution + light pictures, 2 medium design.
+let XL_LITE = false, XL_SLOT = false, XL_LEVEL = 0, LOWRES = false;
+const BD = () => (LOWRES ? "w300" : "w780");
 // Lock screen rectangle: "ticks" (one tick per episode) | "barcode" (matches the home + Mac widgets)
 const LOCK_STYLE = "ticks";
 
@@ -247,7 +250,7 @@ async function loadCard(s) {
       const logo = pickLogo(d.images);
       card.logo = logo ? tmdbImg("w500", logo.file_path) : null;
       card.logoRatio = logo && logo.aspect_ratio ? logo.aspect_ratio : 3;
-      card.backdrop = tmdbImg("w780", pickBackdrop(d.images, d.backdrop_path));
+      card.backdrop = tmdbImg(BD(), pickBackdrop(d.images, d.backdrop_path));
       card.seasons = d.number_of_seasons || null;
       card.nextAir = d.next_episode_to_air || null;
     }
@@ -268,7 +271,7 @@ async function loadCard(s) {
       if (e) {
         card.epName = e.name;
         card.airDate = e.air_date || null;
-        if (card.finished && e.still_path) card.backdrop = tmdbImg("w780", e.still_path) || card.backdrop;
+        if (card.finished && e.still_path) card.backdrop = tmdbImg(BD(), e.still_path) || card.backdrop;
       }
       // Episodes of this season already watched (history + finished progress), for the tick bar.
       const seen = new Set();
@@ -322,7 +325,7 @@ async function buildRows(progress, history, heroId, done, max = 3) {
     const ref = await resolveTmdb(x.content_id, x.content_type);
     if (ref) {
       const d = await tmdb(`/${ref.kind}/${ref.id}?append_to_response=images,external_ids&include_image_language=en,null`);
-      if (d) { r.title = d.name || d.title || r.title; r.poster = d.poster_path ? tmdbImg("w185", d.poster_path) : null; r.backdrop = d.backdrop_path ? tmdbImg(IS_XL ? "w780" : "w300", d.backdrop_path) : null; }
+      if (d) { r.title = d.name || d.title || r.title; r.poster = d.poster_path ? tmdbImg("w185", d.poster_path) : null; r.backdrop = d.backdrop_path ? tmdbImg(IS_XL ? BD() : "w300", d.backdrop_path) : null; }
     }
     if (!r.title) r.title = String(x.content_id);
     return r;
@@ -369,7 +372,7 @@ function cover(ctx, img, x, y, w, h, focusY = 0.35) {
 }
 // Scale+crop an image into its own w×h canvas, so nothing spills outside the box.
 function cropTo(img, w, h, focusY = 0.35) {
-  const c = new DrawContext(); c.size = new Size(w, h); c.respectScreenScale = true; c.opaque = false;
+  const c = new DrawContext(); c.size = new Size(w, h); c.respectScreenScale = !LOWRES; c.opaque = false;
   const s = Math.max(w / img.size.width, h / img.size.height), iw = img.size.width * s, ih = img.size.height * s;
   c.drawImageInRect(img, new Rect((w - iw) / 2, (h - ih) * focusY, iw, ih));
   return c.getImage();
@@ -834,7 +837,7 @@ async function drawShelf(c) {
 // EXTRA LARGE (Mac desktop) — 730 × 358
 // =====================================================================
 const XW = 730, XH = 358;
-function xlCtx(bg) { const ctx = new DrawContext(); ctx.size = new Size(XW, XH); ctx.opaque = true; ctx.respectScreenScale = true; ctx.setFillColor(col(bg)); ctx.fillRect(new Rect(0, 0, XW, XH)); return ctx; }
+function xlCtx(bg) { const ctx = new DrawContext(); ctx.size = new Size(XW, XH); ctx.opaque = true; ctx.respectScreenScale = !LOWRES; ctx.setFillColor(col(bg)); ctx.fillRect(new Rect(0, 0, XW, XH)); return ctx; }
 // Gradients are drawn as thin strips; on the Mac XL every native call counts, so use 3pt strips there.
 const GSTEP = () => (FAMILY === "extraLarge" ? 3 : 1);
 function hgrad(ctx, x0, x1, y0, y1, hex, fromA, toA) { const st = GSTEP(); for (let x = x0; x < x1; x += st) { const t = (x - x0) / (x1 - x0); ctx.setFillColor(col(hex, fromA + (toA - fromA) * t)); ctx.fillRect(new Rect(x, y0, st, y1 - y0)); } }
@@ -1243,6 +1246,7 @@ const GLASS_SAFE = true;
 // iOS/macOS refuse a widget content image with more pixels than the widget, and then quietly
 // show nothing new. Re-draw at a fixed scale that always fits (the Mac XL is the biggest).
 function safeSize(img) {
+  if (LOWRES) return img;   // already small enough; skip the extra redraw
   const [pw, ph, k] = FAMILY === "large" ? [364, LH, 2] : IS_XL ? [730, 358, 1.85] : IS_LOCK ? [172, 76, 2] : [338, 158, 2];
   const c = new DrawContext(); c.size = new Size(Math.round(pw * k), Math.round(ph * k)); c.respectScreenScale = false; c.opaque = !IS_LOCK;
   c.drawImageInRect(img, new Rect(0, 0, Math.round(pw * k), Math.round(ph * k)));
@@ -1295,24 +1299,28 @@ let lastArt = null;
 // the next runs draw the medium design (proven to work on this Mac) stretched to XL ("lite"),
 // and retry the full design every 3 hours. "Check connection" on the Mac shows all of this.
 const XL_STAGE = "nuvio-xl-stage.json", XL_HEALTH = "nuvio-xl-health.json";
-let XL_LITE = false, XL_SLOT = false;
-function stage(name) { if (XL_SLOT) writeLocal(XL_STAGE, { t: Date.now(), name, v: VERSION, lite: XL_LITE }); }
+
+function stage(name) { if (XL_SLOT) writeLocal(XL_STAGE, { t: Date.now(), name, v: VERSION, level: XL_LEVEL }); }
 function xlPlan() {
   XL_SLOT = FAMILY === "extraLarge" && config.runsInWidget;
   if (!XL_SLOT) return;
-  const st = readLocal(XL_STAGE), h = readLocal(XL_HEALTH) || { fails: 0, lastFull: 0, lastDied: null };
-  if (st && st.name !== "done" && !st.lite && Date.now() - st.t < 6 * 3600e3) { h.fails = (h.fails || 0) + 1; h.lastDied = st; }
-  const retryFull = Date.now() - (h.lastFull || 0) > 3 * 3600e3;
-  XL_LITE = h.fails > 0 && !retryFull;
-  if (!XL_LITE) h.lastFull = Date.now();
+  const st = readLocal(XL_STAGE), h = readLocal(XL_HEALTH) || {};
+  if (h.level === undefined) { h.level = h.fails > 0 ? 1 : 0; h.lastUp = Date.now(); }   // coming from v21 after a killed run: start at level 1
+  h.level = h.level || 0;
+  // the previous run was killed before "done": step down one level
+  if (st && st.name !== "done" && Date.now() - st.t < 6 * 3600e3) { h.level = Math.min(2, (st.level || 0) + 1); h.lastDied = st; h.fails = (h.fails || 0) + 1; }
+  // every 3 hours, try one level higher again
+  if (h.level > 0 && Date.now() - (h.lastUp || 0) > 3 * 3600e3) { h.level -= 1; h.lastUp = Date.now(); }
+  XL_LEVEL = h.level;
   writeLocal(XL_HEALTH, h);
-  if (XL_LITE) { FAMILY = "medium"; IS_XL = false; }   // load + draw exactly like the medium widget
+  LOWRES = XL_LEVEL === 1;
+  XL_LITE = XL_LEVEL === 2;
+  if (XL_LITE) { FAMILY = "medium"; IS_XL = false; }
 }
 function xlDone() {
   if (!XL_SLOT) return;
   const st = readLocal(XL_STAGE); if (!st) return;
   writeLocal(XL_STAGE, Object.assign(st, { t: Date.now(), name: "done" }));
-  if (!st.lite) { const h = readLocal(XL_HEALTH) || {}; h.fails = 0; writeLocal(XL_HEALTH, h); }
 }
 
 async function buildWidget() {
@@ -1401,8 +1409,9 @@ async function diagnose() {
   if (s && data) await step("Card", async () => { const c = await loadCard(s); return c ? `${c.title} (${c.type}${c.tmdb ? ", TMDB " + c.tmdb : ", no TMDB match"})` : "nothing to show"; });
   lines.push("TMDB key: " + (TMDB_KEY ? "set" : "missing"));
   const xs = readLocal(XL_STAGE), xh = readLocal(XL_HEALTH);
-  if (xs) lines.push(`Mac XL last step: "${xs.name}" at ${new Date(xs.t).toLocaleString()} (v${xs.v}${xs.lite ? ", lite" : ""})`);
-  if (xh && xh.lastDied) lines.push(`Mac XL died at step: "${xh.lastDied.name}" · failed runs: ${xh.fails}`);
+  if (xs) lines.push(`Mac XL last step: "${xs.name}" at ${new Date(xs.t).toLocaleString()} (v${xs.v}, level ${xs.level || 0})`);
+  if (xh) lines.push(`Mac XL level now: ${xh.level || 0} (0 full · 1 standard-res · 2 medium design)`);
+  if (xh && xh.lastDied) lines.push(`Mac XL died at step: "${xh.lastDied.name}" on level ${xh.lastDied.level || 0} · killed runs: ${xh.fails}`);
   const runs = readLocal("nuvio-runs.json") || {};
   for (const k of Object.keys(runs)) lines.push(`Widget ${k}: ${new Date(runs[k].t).toLocaleString()} · ${runs[k].status} · ${runs[k].what}`);
   if (!Object.keys(runs).length) lines.push("No widget runs recorded on this device yet");
