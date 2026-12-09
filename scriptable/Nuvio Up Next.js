@@ -19,7 +19,7 @@
 
 // Version + self-update: every copy (iPhone, Mac) pulls the newest version of this script from
 // the GitHub repo by itself, at most every 3 hours, keeping your TMDB key. No more pasting on the Mac.
-const VERSION = 20;
+const VERSION = 21;
 const UPDATE_URL = "https://raw.githubusercontent.com/RickyShen16/Ricky-Addon/claude/simkl-radar-widget-cvmugs/scriptable/Nuvio%20Up%20Next.js";
 
 // Free TMDB key (themoviedb.org → Settings → API): logos, backdrops, episode names.
@@ -844,6 +844,7 @@ function tc(ms) { const t = Math.max(0, Math.round(ms / 1000)), h = Math.floor(t
 // Only fetch what the chosen layout draws: Shatter/Reel use one image per panel (sharp backdrop,
 // poster as backup); Radar needs the round posters. Fewer, lighter fetches = refreshes that finish.
 async function xlImages(c) {
+  stage("loading pictures");
   await Promise.all([
     (async () => { c._bd = await loadImage(c.backdrop); if (!c._bd || XL_LAYOUT === "radar") c._poster = await loadImage(c.poster); })(),
     ...(c.rows || []).map(async (r) => {
@@ -852,6 +853,7 @@ async function xlImages(c) {
       if (!r._bd) r._img = await loadImage(r.poster);
     }),
   ]);
+  stage("pictures loaded");
 }
 
 // ---------------- REEL: a strip of 35mm film running across the desk ----------------
@@ -1288,8 +1290,35 @@ let lastArt = null;
 
 // Safety net: if fetching/drawing runs long, show the last good picture instead of Scriptable's
 // timeout error; the work that did finish (cached pictures, data) makes the next refresh faster.
+// ---- Mac Extra Large health ----
+// Each XL run writes which step it reached. If a run never got to "done" (Scriptable killed it),
+// the next runs draw the medium design (proven to work on this Mac) stretched to XL ("lite"),
+// and retry the full design every 3 hours. "Check connection" on the Mac shows all of this.
+const XL_STAGE = "nuvio-xl-stage.json", XL_HEALTH = "nuvio-xl-health.json";
+let XL_LITE = false, XL_SLOT = false;
+function stage(name) { if (XL_SLOT) writeLocal(XL_STAGE, { t: Date.now(), name, v: VERSION, lite: XL_LITE }); }
+function xlPlan() {
+  XL_SLOT = FAMILY === "extraLarge" && config.runsInWidget;
+  if (!XL_SLOT) return;
+  const st = readLocal(XL_STAGE), h = readLocal(XL_HEALTH) || { fails: 0, lastFull: 0, lastDied: null };
+  if (st && st.name !== "done" && !st.lite && Date.now() - st.t < 6 * 3600e3) { h.fails = (h.fails || 0) + 1; h.lastDied = st; }
+  const retryFull = Date.now() - (h.lastFull || 0) > 3 * 3600e3;
+  XL_LITE = h.fails > 0 && !retryFull;
+  if (!XL_LITE) h.lastFull = Date.now();
+  writeLocal(XL_HEALTH, h);
+  if (XL_LITE) { FAMILY = "medium"; IS_XL = false; }   // load + draw exactly like the medium widget
+}
+function xlDone() {
+  if (!XL_SLOT) return;
+  const st = readLocal(XL_STAGE); if (!st) return;
+  writeLocal(XL_STAGE, Object.assign(st, { t: Date.now(), name: "done" }));
+  if (!st.lite) { const h = readLocal(XL_HEALTH) || {}; h.fails = 0; writeLocal(XL_HEALTH, h); }
+}
+
 async function buildWidget() {
-  const upd = config.runsInWidget ? selfUpdate(false) : null;   // in parallel; takes effect next refresh
+  const wasXL = FAMILY === "extraLarge";
+  xlPlan(); stage("start");
+  const upd = config.runsInWidget && !wasXL ? selfUpdate(false) : null;   // XL skips this: every second counts
   cleanImgCache();
   // Scriptable on the Mac allows widgets only a few seconds; stay well inside it.
   const budget = FAMILY === "extraLarge" ? (config.runsInWidget ? 7000 : 60000) : 20000;
@@ -1297,6 +1326,7 @@ async function buildWidget() {
   if (upd) await Promise.race([upd, sleep(1200)]);
   if (res !== "timeout") {
     if (lastArt && !IS_LOCK) { try { local.writeImage(LAST_IMG(), lastArt); } catch (e) {} }
+    if (wasXL) { stage("done"); xlDone(); }
     return res;
   }
   logRun("slow", "ran out of time; showing the last good picture");
@@ -1316,8 +1346,8 @@ async function buildWidgetInner() {
   w.refreshAfterDate = new Date(Date.now() + (IS_XL ? 10 : 15) * 60 * 1000);
   let card = null, problem = null;
   try {
-    const s = await liveSession();
-    card = await loadCard(s);
+    const s = await liveSession(); stage("signed in");
+    card = await loadCard(s); stage("data loaded");
     if (card) writeLocal(CACHE_FILE, card);
     else problem = ["Nothing yet", "Start something in Nuvio and it shows up here."];
     logRun("ok", card ? card.title : "nothing to show");
@@ -1345,7 +1375,7 @@ async function buildWidgetInner() {
     else {
       const hasRows = card.rows && card.rows.length;
       if (FAMILY === "large") { setArt(w, await drawLargeSquare(card)); w.url = deepLink(card); return w; }
-      if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : drawRadar; setArt(w, await xd(card)); w.url = deepLink(card); return w; }
+      if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : drawRadar; const im = await xd(card); stage("drawn"); setArt(w, im); stage("image ready"); w.url = deepLink(card); return w; }
       const draw = LAYOUT === "classic" ? drawClassic : LAYOUT === "slash" ? drawSlash : LAYOUT === "ticket" ? drawTicket
         : LAYOUT === "shelf" ? drawShelf : LAYOUT === "split" && hasRows ? drawSplit : drawCard;
       setArt(w, await draw(card)); w.url = deepLink(card);
@@ -1370,6 +1400,9 @@ async function diagnose() {
   if (data && data.history[0]) { const h = data.history[0]; lines.push(`Last watched: ${h.title || h.content_id} S${h.season}E${h.episode}`); }
   if (s && data) await step("Card", async () => { const c = await loadCard(s); return c ? `${c.title} (${c.type}${c.tmdb ? ", TMDB " + c.tmdb : ", no TMDB match"})` : "nothing to show"; });
   lines.push("TMDB key: " + (TMDB_KEY ? "set" : "missing"));
+  const xs = readLocal(XL_STAGE), xh = readLocal(XL_HEALTH);
+  if (xs) lines.push(`Mac XL last step: "${xs.name}" at ${new Date(xs.t).toLocaleString()} (v${xs.v}${xs.lite ? ", lite" : ""})`);
+  if (xh && xh.lastDied) lines.push(`Mac XL died at step: "${xh.lastDied.name}" · failed runs: ${xh.fails}`);
   const runs = readLocal("nuvio-runs.json") || {};
   for (const k of Object.keys(runs)) lines.push(`Widget ${k}: ${new Date(runs[k].t).toLocaleString()} · ${runs[k].status} · ${runs[k].what}`);
   if (!Object.keys(runs).length) lines.push("No widget runs recorded on this device yet");
