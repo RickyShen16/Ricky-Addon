@@ -856,8 +856,8 @@ async function xlImages(c) {
       if (!c._bd || XL_LAYOUT === "radar" || XL_LAYOUT === "focus") c._poster = await loadImage(c.poster);
     })(),
     ...(c.rows || []).map(async (r) => {
-      if (["premiere", "departures", "tickets"].includes(XL_LAYOUT) && FAMILY !== "large") {
-        [r._logo, r._bd] = await Promise.all([loadImage(r.logo), XL_LAYOUT === "departures" ? null : loadImage(r.backdrop)]); return;
+      if (["premiere", "departures", "tickets", "eki", "cassette"].includes(XL_LAYOUT) && FAMILY !== "large") {
+        [r._logo, r._bd] = await Promise.all([loadImage(r.logo), ["departures", "eki", "cassette"].includes(XL_LAYOUT) ? null : loadImage(r.backdrop)]); return;
       }
       if ((XL_LAYOUT === "radar" || CLEAR_XL.includes(XL_LAYOUT)) && FAMILY !== "large") { r._img = await loadImage(r.poster); return; }
       r._bd = await loadImage(r.backdrop);
@@ -1228,7 +1228,7 @@ async function drawLargeSquare(c) {
 // =====================================================================
 // CLEAR XL designs: progress always spelled out ("62% watched · 48 min left", "✓ Finished")
 // =====================================================================
-const CLEAR_XL = ["marquee", "strip", "focus", "premiere", "departures", "tickets"];
+const CLEAR_XL = ["marquee", "strip", "focus", "premiere", "departures", "tickets", "eki", "cassette"];
 const short_ = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`);
 function heroStatus(c, info) {
   if (info.watched) return { big: "✓ Finished", small: `watched ${ago(c.when)}`, pct: 1 };
@@ -1439,7 +1439,7 @@ async function drawDepartures(c) {
   const ry = HY + HH - 30, rx = HX + 70, rw = HW - 140;
   const pos = c.position || 0, dur = c.duration || 0;
   text(ctx, info.upNext ? "S" + c.showSeason : flapTime(0), HX + 22, ry - 6, 44, Font.heavySystemFont(9), col("#ffffff", 0.75));
-  text(ctx, info.upNext ? `${(c.seen || []).length}/${c.epCount || "?"}` : dur ? flapTime(dur) : "", HX + HW - 66, ry - 6, 44, Font.heavySystemFont(9), col("#ffffff", 0.75), "right");
+  text(ctx, info.upNext ? `${(c.seen || []).length}/${c.seasonEpisodes || "?"}` : dur ? flapTime(dur) : "", HX + HW - 66, ry - 6, 44, Font.heavySystemFont(9), col("#ffffff", 0.75), "right");
   route(ctx, rx, ry, rw, st.pct, info.watched ? "#9be59b" : ACCENT, 20);
   if (!info.watched && !info.upNext && dur) {
     const px = rx + rw * st.pct, lbl = flapTime(pos);
@@ -1458,6 +1458,179 @@ async function drawDepartures(c) {
     const lm = lm0 ? `${lm0[1] || 0}:${String(lm0[2]).padStart(2, "0")}` : "--";
     flaps(ctx, lm, 314, cy - 10, 11, 20, "#ffffff", 5);
     route(ctx, 410, cy, XW - 30 - 410, rs.pct, r.done ? "#9be59b" : ACCENT, 13, 0.16);
+  });
+  return ctx.getImage();
+}
+
+
+// 7. EKI: a Japanese train-station departure board (発車案内). Orange LED text on black, coloured
+// service badges, and progress drawn as a railway line: each station is an episode (or 15 minutes
+// of a movie) and a little train sits where you stopped.
+function ledGrid(ctx, x, y, w, h) {   // fine dark mesh over LED text so it reads as dot-matrix
+  ctx.setFillColor(col("#000000", 0.38));
+  for (let xx = x; xx < x + w; xx += 2) ctx.fillRect(new Rect(xx, y, 0.6, h));
+  for (let yy = y; yy < y + h; yy += 2) ctx.fillRect(new Rect(x, yy, w, 0.6));
+}
+function badge(ctx, x, y, jp, en, color, w = 64) {
+  rrect(ctx, x, y, w, 30, 4, col(color));
+  text(ctx, jp, x, y + 3, w, Font.heavySystemFont(12), col("#ffffff"), "center");
+  text(ctx, en, x, y + 18, w, Font.heavySystemFont(6.5), col("#ffffff", 0.9), "center");
+}
+function train(ctx, cx, cy, color) {
+  rrect(ctx, cx - 15, cy - 7, 30, 14, 5, col("#ffffff"));
+  const p = new Path(); p.move(new Point(cx + 15, cy - 7)); p.addLine(new Point(cx + 21, cy + 7)); p.addLine(new Point(cx + 10, cy + 7)); p.closeSubpath(); ctx.addPath(p); ctx.setFillColor(col("#ffffff")); ctx.fillPath();
+  rrect(ctx, cx - 15, cy + 2, 36, 2.5, 1, col(color));
+  for (let i = 0; i < 3; i++) rrect(ctx, cx - 12 + i * 8, cy - 4.5, 5.5, 4.5, 1, col("#20242c"));
+}
+function railLine(ctx, x, y, w, stations, done, frac, color, labels, big = true) {
+  const r = big ? 5 : 3.5;
+  rrect(ctx, x, y - (big ? 3.5 : 2.5), w, big ? 7 : 5, 3, col("#ffffff", 0.16));
+  const n = stations, gx = n > 1 ? w / (n - 1) : 0, cur = Math.min(n - 1, done + frac);
+  rrect(ctx, x, y - (big ? 3.5 : 2.5), Math.max(0, gx * cur), big ? 7 : 5, 3, col(color));
+  for (let i = 0; i < n; i++) {
+    const cx = x + gx * i, e = new Path(); e.addEllipse(new Rect(cx - r, y - r, r * 2, r * 2)); ctx.addPath(e);
+    ctx.setFillColor(col(i <= cur + 1e-6 ? "#ffffff" : "#2b2f38")); ctx.fillPath();
+    const e2 = new Path(); e2.addEllipse(new Rect(cx - r, y - r, r * 2, r * 2)); ctx.addPath(e2);
+    ctx.setStrokeColor(col(i <= cur ? color : "#5a5f6a")); ctx.setLineWidth(big ? 2 : 1.5); ctx.strokePath();
+    if (labels && labels[i]) text(ctx, labels[i], cx - 20, y + (big ? 10 : 7), 40, Font.boldSystemFont(big ? 7.5 : 6.5), col("#ffffff", i <= cur ? 0.8 : 0.4), "center");
+  }
+  return x + gx * cur;
+}
+async function drawEki(c) {
+  const LED = "#ff9a1f", LINE = "#e8382f", ctx = xlCtx("#0a0c11"), info = heroInfo(c), st = heroStatus(c, info); await xlImages(c);
+  const lg = await heroLogo(c);
+  // header: station-number sign + 発車案内
+  rrect(ctx, 18, 12, 34, 30, 6, col("#ffffff"));
+  rrect(ctx, 20.5, 14.5, 29, 25, 4.5, col("#0a0c11")); rrect(ctx, 22.5, 16.5, 25, 21, 3.5, col("#ffffff"));
+  text(ctx, "NV", 18, 17, 34, Font.heavySystemFont(9), col(LINE), "center");
+  text(ctx, "01", 18, 26.5, 34, Font.heavySystemFont(9), col("#0a0c11"), "center");
+  text(ctx, "発車案内", 62, 11, 200, Font.heavySystemFont(17), col("#ffffff"));
+  text(ctx, "DEPARTURES · NUVIO LINE", 62, 32, 220, Font.heavySystemFont(7.5), col("#ffffff", 0.5));
+  text(ctx, `${clock()} · v${VERSION}`, XW - 18 - 240, 22, 240, Font.boldSystemFont(8.5), col("#ffffff", 0.45), "right");
+  rrect(ctx, 18, 50, XW - 36, 3, 1.5, col(LINE));
+
+  // hero: LED board
+  const HY = 62, HH = 108;
+  rrect(ctx, 18, HY, XW - 36, HH, 8, col("#000000"));
+  const jp = info.watched ? ["到着", "ARRIVED", "#2f9e57"] : info.upNext ? ["次発", "NEXT", "#2a6fd6"] : ["再生中", "PLAYING", LINE];
+  badge(ctx, 32, HY + 16, jp[0], jp[1], jp[2], 66);
+  logoIn(ctx, lg, c.title, 112, HY + 10, 230, 46, 30);
+  const where = c.type === "series" && c.showSeason != null ? `第${c.showSeason}期 · 第${c.showEpisode}話  S${c.showSeason} E${c.showEpisode}` : "映画  FILM";
+  text(ctx, where, 112, HY + 62, 300, Font.heavySystemFont(10), col(LED));
+  text(ctx, fit(subLine(c, info), 9.5, 300, 0.55), 112, HY + 80, 300, Font.semiboldSystemFont(9.5), col("#ffffff", 0.55));
+  // LED readouts
+  const pctT = info.watched ? "100%" : info.upNext ? `E${c.showEpisode}` : `${Math.round(info.pct * 100)}%`;
+  const leftT = info.watched ? "完了" : c.duration > 0 ? flapTime(c.duration - c.position) : "--";
+  text(ctx, "進行 PROGRESS", 430, HY + 14, 120, Font.heavySystemFont(7.5), col("#ffffff", 0.5));
+  text(ctx, "残り TIME LEFT", 566, HY + 14, 130, Font.heavySystemFont(7.5), col("#ffffff", 0.5));
+  text(ctx, pctT, 428, HY + 28, 130, Font.heavyMonospacedSystemFont ? Font.heavyMonospacedSystemFont(40) : Font.heavySystemFont(40), col(info.watched ? "#58d68d" : LED));
+  text(ctx, leftT, 564, HY + 28, 140, Font.heavyMonospacedSystemFont ? Font.heavyMonospacedSystemFont(40) : Font.heavySystemFont(40), col(LED));
+  ledGrid(ctx, 424, HY + 26, XW - 36 - 410, 56);
+  // railway line: episodes or 15-minute stops
+  const RY = HY + HH + 28;
+  let n, done, frac, labels;
+  if (c.type === "series" && c.seasonEpisodes) {
+    n = Math.min(c.seasonEpisodes, 26); done = Math.max(0, Math.min(n - 1, (c.showEpisode || 1) - 1)); frac = info.upNext ? 0 : info.pct;
+    labels = Array.from({ length: n }, (_, i) => (i === 0 || i === n - 1 || (i + 1) % 5 === 0 || i + 1 === c.showEpisode) ? `E${i + 1}` : "");
+  } else {
+    const mins_ = Math.max(15, Math.round((c.duration || 0) / 60000)); n = Math.max(2, Math.ceil(mins_ / 15) + 1);
+    const pm = Math.min(1, st.pct) * mins_, full = (n - 2) * 15;
+    const f = pm <= full ? pm / 15 : (n - 2) + (pm - full) / Math.max(1, mins_ - full);
+    done = Math.floor(f); frac = f - done;
+    if (info.watched) { done = n - 1; frac = 0; }
+    labels = Array.from({ length: n }, (_, i) => i === n - 1 ? flapTime(c.duration || 0) : flapTime(i * 15 * 60000));
+  }
+  const tx = railLine(ctx, 40, RY, XW - 80, n, done, frac, info.watched ? "#58d68d" : LINE, labels, true);
+  if (!info.watched) {
+    train(ctx, tx, RY - 17, LINE);
+    text(ctx, "現在地", tx - 30, RY - 40, 60, Font.heavySystemFont(7.5), col(LED), "center");
+  }
+
+  // other trains
+  const rows = (c.rows || []).slice(0, 3), Y0 = RY + 28, RH = (XH - Y0 - 10) / 3;
+  rows.forEach((r, i) => {
+    const y = Y0 + i * RH, cy = y + RH / 2, rs = rowStatus(r);
+    if (i) rrect(ctx, 18, y, XW - 36, 1, 0, col("#ffffff", 0.07));
+    const b = r.done ? ["到着", "ARRIVED", "#2f9e57"] : ["停車中", "PAUSED", "#6b7280"];
+    badge(ctx, 22, cy - 15, b[0], b[1], b[2], 58);
+    logoIn(ctx, r._logo, r.title, 92, y + 6, 120, RH - 12, 16);
+    const lm0 = r.done ? null : r.line.match(/(?:(\d+)h )?(\d+)m left/);
+    const st2 = r.done ? "視聴済 WATCHED" : `${Math.round((r.pct || 0) * 100)}%  残り ${lm0 ? `${lm0[1] || 0}:${String(lm0[2]).padStart(2, "0")}` : "--"}`;
+    text(ctx, st2, 226, cy - 7, 160, Font.heavySystemFont(11), col(r.done ? "#58d68d" : LED));
+    const k = 8, dn = Math.round((r.pct || 0) * (k - 1));
+    railLine(ctx, 400, cy, XW - 36 - 400, k, r.done ? k : dn + 1, 0, r.done ? "#58d68d" : LINE, null, false);
+  });
+  return ctx.getImage();
+}
+
+// 8. CASSETTE: your current title is a mixtape. The tape winds from the left reel to the right reel
+// as you watch, so the reels themselves are the progress. A tape-deck counter shows time left;
+// the rest of your list sits on the shelf as cassette spines.
+function reel(ctx, cx, cy, packR, hubR) {
+  const e = new Path(); e.addEllipse(new Rect(cx - packR, cy - packR, packR * 2, packR * 2)); ctx.addPath(e); ctx.setFillColor(col("#3b2a22")); ctx.fillPath();
+  for (let r = hubR + 3; r < packR; r += 3) { const g = new Path(); g.addEllipse(new Rect(cx - r, cy - r, r * 2, r * 2)); ctx.addPath(g); ctx.setStrokeColor(col("#000000", 0.18)); ctx.setLineWidth(0.6); ctx.strokePath(); }
+  const h = new Path(); h.addEllipse(new Rect(cx - hubR, cy - hubR, hubR * 2, hubR * 2)); ctx.addPath(h); ctx.setFillColor(col("#f3efe6")); ctx.fillPath();
+  const h2 = new Path(); h2.addEllipse(new Rect(cx - hubR * 0.55, cy - hubR * 0.55, hubR * 1.1, hubR * 1.1)); ctx.addPath(h2); ctx.setFillColor(col("#1c1b1f")); ctx.fillPath();
+  for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; rrect(ctx, cx + Math.cos(a) * hubR * 0.62 - 1.6, cy + Math.sin(a) * hubR * 0.62 - 1.6, 3.2, 3.2, 1, col("#f3efe6")); }
+}
+function screw(ctx, x, y) { const e = new Path(); e.addEllipse(new Rect(x - 4, y - 4, 8, 8)); ctx.addPath(e); ctx.setFillColor(col("#55555c")); ctx.fillPath(); rrect(ctx, x - 3, y - 0.5, 6, 1, 0.5, col("#1c1b1f")); }
+async function drawCassette(c) {
+  const BG = "#14110f", CREAM = "#f1e8d6", ctx = xlCtx(BG), info = heroInfo(c), st = heroStatus(c, info); await xlImages(c);
+  const lg = await heroLogo(c), bd = c.backdrop ? await loadImage(c.backdrop) : null;
+  text(ctx, "N U V I O   M I X T A P E", 22, 14, 300, Font.heavySystemFont(9.5), col(ACCENT));
+  text(ctx, `${clock()} · v${VERSION}`, XW - 22 - 240, 15, 240, Font.boldSystemFont(8.5), col("#ffffff", 0.4), "right");
+  // shell
+  const X = 20, Y = 38, W = 448, H = 300;
+  rrect(ctx, X, Y, W, H, 16, col("#2b2a30"));
+  rrect(ctx, X + 4, Y + 4, W - 8, H - 8, 13, col("#323138"));
+  [[X + 16, Y + 16], [X + W - 16, Y + 16], [X + 16, Y + H - 16], [X + W - 16, Y + H - 16]].forEach(([a, b]) => screw(ctx, a, b));
+  // label sticker
+  const LX = X + 30, LY = Y + 22, LW = W - 60, LH = 196;
+  rrect(ctx, LX, LY, LW, LH, 8, col(CREAM));
+  rrect(ctx, LX, LY + 8, LW, 30, 0, col(ACCENT));
+  text(ctx, "A", LX + 10, LY + 9, 30, COND(24), col(CREAM));
+  logoIn(ctx, lg, c.title, LX + 40, LY + 10, LW - 140, 26, 18);
+  text(ctx, c.type === "series" && c.showSeason != null ? `S${c.showSeason} · E${c.showEpisode}` : `C-${Math.round((c.duration || 0) / 60000) || 90}`, LX + LW - 110, LY + 16, 100, Font.heavySystemFont(11), col(CREAM), "right");
+  // window with reels (backdrop shows through the window)
+  const WX = LX + 40, WY = LY + 50, WW = LW - 80, WH = 104;
+  if (bd) { ctx.drawImageInRect(cropTo(bd, WW, WH, 0.35), new Rect(WX, WY, WW, WH)); ctx.setFillColor(col("#000000", 0.45)); ctx.fillRect(new Rect(WX, WY, WW, WH)); }
+  else rrect(ctx, WX, WY, WW, WH, 10, col("#1c1b1f"));
+  const p = Math.max(0, Math.min(1, st.pct)), maxR = 46, minR = 17;
+  const rL = Math.sqrt(minR * minR + (1 - p) * (maxR * maxR - minR * minR)), rR = Math.sqrt(minR * minR + p * (maxR * maxR - minR * minR));
+  const cyR = WY + WH / 2, cxL = WX + 82, cxR = WX + WW - 82;
+  rrect(ctx, cxL, cyR + Math.max(rL, rR) - 1, cxR - cxL, 1.5, 0.5, col("#3b2a22"));
+  reel(ctx, cxL, cyR, rL, 14); reel(ctx, cxR, cyR, rR, 14);
+  // handwritten-ish lines
+  text(ctx, fit(subLine(c, info), 10, LW - 40, 0.55), LX + 20, LY + LH - 34, LW - 40, Font.semiboldSystemFont(10), col("#2b2a30", 0.85));
+  rrect(ctx, LX + 20, LY + LH - 18, LW - 40, 1, 0, col("#2b2a30", 0.2));
+  // bottom trapezoid with tape holes
+  const ty = Y + H - 62;
+  const tp = new Path(); tp.move(new Point(X + 70, Y + H - 4)); tp.addLine(new Point(X + 96, ty)); tp.addLine(new Point(X + W - 96, ty)); tp.addLine(new Point(X + W - 70, Y + H - 4)); tp.closeSubpath();
+  ctx.addPath(tp); ctx.setFillColor(col("#28272c")); ctx.fillPath();
+  [X + 130, X + W / 2 - 22, X + W / 2 + 22, X + W - 130].forEach((hx, i) => { const e = new Path(); const r = i === 1 || i === 2 ? 7 : 5; e.addEllipse(new Rect(hx - r, ty + 26 - r, r * 2, r * 2)); ctx.addPath(e); ctx.setFillColor(col("#111013")); ctx.fillPath(); });
+
+  // tape deck counter
+  const DX = 488, DW = XW - DX - 20;
+  rrect(ctx, DX, Y, DW, 104, 12, col("#0c0b0d"));
+  const state = info.watched ? ["■ STOP", "#58d68d"] : ["▶ PLAY", ACCENT];
+  text(ctx, state[0], DX + 14, Y + 12, 100, Font.heavySystemFont(9), col(state[1]));
+  text(ctx, "TAPE COUNTER", DX + DW - 114, Y + 12, 100, Font.heavySystemFont(7.5), col("#ffffff", 0.45), "right");
+  const big = info.watched ? "DONE" : info.upNext ? `E${c.showEpisode}` : (c.duration > 0 ? flapTime(c.duration - c.position) : `${Math.round(p * 100)}%`);
+  flaps(ctx, big, DX + 14, Y + 32, 26, 40, "#ffffff", 4);
+  text(ctx, info.watched ? "WATCHED" : info.upNext ? "UP NEXT" : `LEFT · ${Math.round(p * 100)}% WATCHED`, DX + 14, Y + 80, DW - 28, Font.heavySystemFont(8.5), col(state[1]));
+  // shelf: cassette spines
+  const rows = (c.rows || []).slice(0, 3), SY = Y + 116, SH = (Y + H - SY - 2 * 8) / 3;
+  const stripe = ["#e8382f", "#f5b83d", "#2a6fd6"];
+  rows.forEach((r, i) => {
+    const y = SY + i * (SH + 8), rs = rowStatus(r);
+    rrect(ctx, DX, y, DW, SH, 6, col(CREAM));
+    rrect(ctx, DX, y, 10, SH, 3, col(stripe[i % 3]));
+    logoIn(ctx, r._logo, r.title, DX + 18, y + 6, 108, SH - 12, 14);
+    text(ctx, r.done ? "✓ DONE" : `${Math.round((r.pct || 0) * 100)}%`, DX + DW - 70, y + 9, 60, Font.heavySystemFont(12), col(r.done ? "#2f9e57" : "#2b2a30"), "right");
+    const lm0 = r.done ? null : r.line.match(/(?:(\d+)h )?(\d+)m left/);
+    text(ctx, r.done ? "rewound" : lm0 ? `${lm0[1] || 0}:${String(lm0[2]).padStart(2, "0")} left` : "", DX + DW - 90, y + 26, 80, Font.boldSystemFont(8), col("#2b2a30", 0.6), "right");
+    rrect(ctx, DX + 18, y + SH - 8, DW - 30, 3, 1.5, col("#2b2a30", 0.15));
+    rrect(ctx, DX + 18, y + SH - 8, Math.max(3, (DW - 30) * rs.pct), 3, 1.5, col(r.done ? "#2f9e57" : ACCENT));
   });
   return ctx.getImage();
 }
@@ -1668,7 +1841,7 @@ async function buildWidgetInner() {
     else {
       const hasRows = card.rows && card.rows.length;
       if (FAMILY === "large") { setArt(w, await drawLargeSquare(card)); w.url = deepLink(card); return w; }
-      if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : XL_LAYOUT === "marquee" ? drawMarquee : XL_LAYOUT === "strip" ? drawStrip : XL_LAYOUT === "focus" ? drawFocus : XL_LAYOUT === "premiere" ? drawPremiere : XL_LAYOUT === "departures" ? drawDepartures : XL_LAYOUT === "tickets" ? drawTickets : drawRadar; const im = await xd(card); stage("drawn"); setArt(w, im); stage("image ready"); w.url = deepLink(card); return w; }
+      if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : XL_LAYOUT === "marquee" ? drawMarquee : XL_LAYOUT === "strip" ? drawStrip : XL_LAYOUT === "focus" ? drawFocus : XL_LAYOUT === "premiere" ? drawPremiere : XL_LAYOUT === "departures" ? drawDepartures : XL_LAYOUT === "tickets" ? drawTickets : XL_LAYOUT === "eki" ? drawEki : XL_LAYOUT === "cassette" ? drawCassette : drawRadar; const im = await xd(card); stage("drawn"); setArt(w, im); stage("image ready"); w.url = deepLink(card); return w; }
       const draw = LAYOUT === "classic" ? drawClassic : LAYOUT === "slash" ? drawSlash : LAYOUT === "ticket" ? drawTicket
         : LAYOUT === "shelf" ? drawShelf : LAYOUT === "split" && hasRows ? drawSplit : drawCard;
       setArt(w, await draw(card)); w.url = deepLink(card);
