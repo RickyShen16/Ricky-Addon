@@ -856,8 +856,8 @@ async function xlImages(c) {
       if (!c._bd || XL_LAYOUT === "radar" || XL_LAYOUT === "focus") c._poster = await loadImage(c.poster);
     })(),
     ...(c.rows || []).map(async (r) => {
-      if (["premiere", "departures", "tickets", "eki", "cassette"].includes(XL_LAYOUT) && FAMILY !== "large") {
-        [r._logo, r._bd] = await Promise.all([loadImage(r.logo), ["departures", "eki", "cassette"].includes(XL_LAYOUT) ? null : loadImage(r.backdrop)]); return;
+      if (["premiere", "departures", "tickets", "eki", "cassette", "enso", "cover"].includes(XL_LAYOUT) && FAMILY !== "large") {
+        [r._logo, r._bd] = await Promise.all([loadImage(r.logo), ["departures", "eki", "cassette", "enso", "cover"].includes(XL_LAYOUT) ? null : loadImage(r.backdrop)]); return;
       }
       if ((XL_LAYOUT === "radar" || CLEAR_XL.includes(XL_LAYOUT)) && FAMILY !== "large") { r._img = await loadImage(r.poster); return; }
       r._bd = await loadImage(r.backdrop);
@@ -1228,7 +1228,7 @@ async function drawLargeSquare(c) {
 // =====================================================================
 // CLEAR XL designs: progress always spelled out ("62% watched · 48 min left", "✓ Finished")
 // =====================================================================
-const CLEAR_XL = ["marquee", "strip", "focus", "premiere", "departures", "tickets", "eki", "cassette"];
+const CLEAR_XL = ["marquee", "strip", "focus", "premiere", "departures", "tickets", "eki", "cassette", "enso", "cover"];
 const short_ = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`);
 function heroStatus(c, info) {
   if (info.watched) return { big: "✓ Finished", small: `watched ${ago(c.when)}`, pct: 1 };
@@ -1635,6 +1635,119 @@ async function drawCassette(c) {
   return ctx.getImage();
 }
 
+
+// 9. ENSO: washi paper, a hanging scroll with the backdrop, and progress as a sumi-ink enso
+// (the zen brush circle) that closes as you watch. A vermilion hanko seal shows the state.
+function rnd2(i) { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+function ensoArc(ctx, cx, cy, R, pct, maxW, ink, seed = 1) {
+  const a0 = -Math.PI / 2 - 0.25, steps = Math.max(8, Math.round(260 * pct));
+  // faint pencil guide for the unwatched part
+  for (let i = 0; i < 90; i++) { const t = i / 90; if (t < pct) continue; const a = a0 + t * Math.PI * 2; rrect(ctx, cx + Math.cos(a) * R - 0.8, cy + Math.sin(a) * R - 0.8, 1.6, 1.6, 0.8, col(ink, 0.18)); }
+  for (let i = 0; i <= steps; i++) {
+    const t = (i / steps) * pct, a = a0 + t * Math.PI * 2, k = i / steps;
+    const w = maxW * (0.55 + 0.45 * Math.sin(Math.min(1, k * 1.4 + 0.15) * Math.PI)) * (k > 0.85 ? 1 - (k - 0.85) * 3.2 : 1) + rnd2(i + seed) * 1.6;
+    const rr = R + (rnd2(i * 3 + seed) - 0.5) * 1.6;
+    const e = new Path(); e.addEllipse(new Rect(cx + Math.cos(a) * rr - w / 2, cy + Math.sin(a) * rr - w / 2, w, w)); ctx.addPath(e);
+    ctx.setFillColor(col(ink, 0.5 + rnd2(i * 7 + seed) * 0.25)); ctx.fillPath();
+  }
+  // dry-brush flecks at the tail
+  const ta = a0 + pct * Math.PI * 2;
+  for (let i = 0; i < 7; i++) { const a = ta - rnd2(i + seed * 9) * 0.25, rr = R + (rnd2(i * 5 + seed) - 0.5) * maxW; rrect(ctx, cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, 1.4, 1.4, 0.7, col(ink, 0.45)); }
+}
+function vtext(ctx, t, x, y, fs, color, font) { [...t].forEach((ch, i) => text(ctx, ch, x - fs, y + i * fs * 1.12, fs * 2, font || Font.boldSystemFont(fs), color, "center")); }
+function hanko(ctx, x, y, sz, chars) {
+  rrect(ctx, x, y, sz, sz, 5, col("#c8372d"));
+  ctx.setStrokeColor(col("#f6e7d8", 0.9)); ctx.setLineWidth(1.5); const p = new Path(); p.addRoundedRect(new Rect(x + 3.5, y + 3.5, sz - 7, sz - 7), 3, 3); ctx.addPath(p); ctx.strokePath();
+  if (chars.length === 1) text(ctx, chars, x, y + sz * 0.16, sz, Font.heavySystemFont(sz * 0.55), col("#f6e7d8"), "center");
+  else { const fs = (sz - 12) / chars.length / 1.12; vtext(ctx, chars, x + sz / 2, y + 6, fs, col("#f6e7d8"), Font.heavySystemFont(fs)); }
+}
+async function drawEnso(c) {
+  const PAPER = "#efe6d2", INK = "#1b1a1f", ctx = xlCtx(PAPER), info = heroInfo(c), st = heroStatus(c, info); await xlImages(c);
+  const lg = await heroLogo(c), bd = c.backdrop ? await loadImage(c.backdrop) : null;
+  for (let i = 0; i < 260; i++) rrect(ctx, rnd2(i) * XW, rnd2(i + 500) * XH, 6 + rnd2(i + 900) * 22, 0.7, 0.35, col("#b9a888", 0.12 + rnd2(i + 77) * 0.12)); // washi fibres
+  // hanging scroll (kakejiku)
+  const SX = 28, SW = 214, SY = 22, SH = XH - 44;
+  rrect(ctx, SX, SY, SW, SH, 2, col("#26324a"));
+  rrect(ctx, SX + 10, SY + 18, SW - 20, SH - 36, 1, col("#d9cdb3"));
+  const IX = SX + 16, IY = SY + 24, IW = SW - 32, IH = SH - 48;
+  if (bd) { ctx.drawImageInRect(cropTo(bd, IW, IH, 0.3), new Rect(IX, IY, IW, IH)); ctx.setFillColor(col("#26324a", 0.18)); ctx.fillRect(new Rect(IX, IY, IW, IH)); }
+  vgrad(ctx, IX, IX + IW, IY + IH * 0.45, IY + IH, "#0d0d10", 0, 0.88);
+  logoIn(ctx, lg, c.title, IX + 12, IY + IH - 74, IW - 24, 60, 26, "center");
+  for (const ry of [SY - 6, SY + SH - 6]) { rrect(ctx, SX - 14, ry, SW + 28, 12, 6, col("#3a2418")); rrect(ctx, SX - 20, ry + 1, 10, 10, 5, col("#1d120c")); rrect(ctx, SX + SW + 10, ry + 1, 10, 10, 5, col("#1d120c")); }
+  // the enso
+  const CX = 410, CY = 168, R = 104;
+  ensoArc(ctx, CX, CY, R, info.upNext ? 0.04 : Math.max(0.03, st.pct), 20, INK, 3);
+  const big = info.watched ? "完" : info.upNext ? `${c.showEpisode}` : `${Math.round(info.pct * 100)}`;
+  text(ctx, big, CX - 90, CY - (info.watched ? 56 : 44), 180, new Font("HiraMinProN-W6", info.watched ? 60 : 64), col(INK), "center");
+  text(ctx, info.watched ? "FINISHED" : info.upNext ? "NEXT EPISODE" : "PERCENT WATCHED", CX - 90, CY + 28, 180, Font.heavySystemFont(8), col(INK, 0.55), "center");
+  const tl = info.watched ? "見終わった" : info.upNext ? "次の話" : info.left ? `残り ${info.left}分` : "";
+  text(ctx, tl, CX - 90, CY + 42, 180, new Font("HiraMinProN-W6", 13), col("#c8372d"), "center");
+  hanko(ctx, CX + R - 18, CY + R - 30, 44, info.watched ? "済" : info.upNext ? "次" : "視聴中");
+  // vertical caption, read top-down like a poem
+  const where = c.type === "series" && c.showSeason != null ? `第${c.showSeason}期第${c.showEpisode}話` : "映画";
+  vtext(ctx, where, 270, 40, 13, col(INK, 0.85), new Font("HiraMinProN-W6", 13));
+  text(ctx, fit(subLine(c, info), 9.5, 220, 0.55), CX - 110, XH - 34, 220, Font.semiboldSystemFont(9.5), col(INK, 0.6), "center");
+  // three small enso for the rest of the list
+  const rows = (c.rows || []).slice(0, 3), RX = 540;
+  rrect(ctx, RX - 22, 30, 1, XH - 60, 0, col(INK, 0.15));
+  text(ctx, "ほかの作品 · ALSO", RX, 22, 160, Font.heavySystemFont(7.5), col(INK, 0.5));
+  rows.forEach((r, i) => {
+    const y = 40 + i * 104, cy = y + 46, rs = rowStatus(r);
+    ensoArc(ctx, RX + 34, cy, 30, Math.max(0.03, rs.pct), 7, r.done ? "#c8372d" : INK, 11 + i * 7);
+    text(ctx, r.done ? "済" : `${Math.round((r.pct || 0) * 100)}`, RX + 4, cy - 12, 60, new Font("HiraMinProN-W6", r.done ? 20 : 18), col(r.done ? "#c8372d" : INK), "center");
+    logoIn(ctx, r._logo, r.title, RX + 76, cy - 30, 92, 40, 14);
+    const lm0 = r.done ? null : r.line.match(/(?:(\d+)h )?(\d+)m left/);
+    text(ctx, r.done ? "見終わった · done" : lm0 ? `残り ${lm0[1] ? lm0[1] + "時間" : ""}${lm0[2]}分` : "", RX + 76, cy + 14, 110, Font.boldSystemFont(8.5), col(INK, 0.6));
+  });
+  text(ctx, `${clock()} · v${VERSION}`, XW - 18 - 220, XH - 18, 220, Font.boldSystemFont(7.5), col(INK, 0.4), "right");
+  return ctx.getImage();
+}
+
+// 10. COVER: your watch list as a magazine cover. Full-bleed backdrop, a huge serif masthead,
+// cover lines for what you're watching, and "also in this issue" for the rest.
+async function drawCover(c) {
+  const RED = "#e3262b", ctx = xlCtx("#0d0c0c"), info = heroInfo(c), st = heroStatus(c, info); await xlImages(c);
+  const lg = await heroLogo(c), bd = c.backdrop ? await loadImage(c.backdrop) : null;
+  if (bd) ctx.drawImageInRect(cropTo(bd, XW, XH, 0.3), new Rect(0, 0, XW, XH));
+  hgrad(ctx, 0, 330, 0, XH, "#000000", 0.7, 0); hgrad(ctx, XW - 260, XW, 0, XH, "#000000", 0, 0.82);
+  vgrad(ctx, 0, XW, 0, 90, "#000000", 0.55, 0); vgrad(ctx, 0, XW, XH - 120, XH, "#000000", 0, 0.75);
+  // masthead
+  const d = new Date(), MON = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"][d.getMonth()];
+  rrect(ctx, 22, 16, 150, 15, 0, col(RED));
+  text(ctx, `THE WATCH ISSUE · ${MON.slice(0, 3)} ${d.getFullYear()}`, 22, 18.5, 150, Font.heavySystemFont(7.5), col("#ffffff"), "center");
+  text(ctx, "NUVIO", 18, 26, 400, new Font("Didot-Bold", 82), col("#ffffff"));
+  // cover star
+  logoIn(ctx, lg, c.title, 24, 132, 260, 70, 40);
+  const kick = info.watched ? "JUST FINISHED" : info.upNext ? "UP NEXT" : "NOW WATCHING";
+  text(ctx, kick, 24, 210, 200, Font.heavySystemFont(9), col(RED));
+  const line1 = info.watched ? "Finished it." : info.upNext ? `Episode ${c.showEpisode} awaits` : `${Math.round(info.pct * 100)}% in`;
+  const line2 = info.watched ? ago(c.when) : info.upNext ? (c.epTitle || "Ready when you are") : info.left ? `and only ${hm(info.left)} to go` : "";
+  text(ctx, line1, 24, 224, 300, new Font("Didot-Bold", 40), col("#ffffff"));
+  text(ctx, line2, 24, 272, 300, new Font("Georgia-Italic", 15), col("#ffffff", 0.9));
+  // thin progress rule like a page edge
+  rrect(ctx, 24, 300, 250, 2, 1, col("#ffffff", 0.25)); rrect(ctx, 24, 300, 250 * st.pct, 2, 1, col(RED));
+  text(ctx, fit(subLine(c, info), 9, 260, 0.55), 24, 310, 260, Font.semiboldSystemFont(9), col("#ffffff", 0.65));
+  // also in this issue
+  const RX = XW - 214, rows = (c.rows || []).slice(0, 3);
+  text(ctx, "ALSO IN THIS ISSUE", RX, 30, 200, Font.heavySystemFont(8.5), col(RED));
+  rrect(ctx, RX, 44, 190, 1, 0, col("#ffffff", 0.3));
+  rows.forEach((r, i) => {
+    const y = 56 + i * 82;
+    text(ctx, `${12 + i * 9}`, RX, y, 30, new Font("Didot-Bold", 22), col("#ffffff", 0.35));
+    logoIn(ctx, r._logo, r.title, RX + 34, y, 150, 34, 16);
+    const lm0 = r.done ? null : r.line.match(/(?:(\d+)h )?(\d+)m left/);
+    const cl = r.done ? "Finished — and loved it?" : `${Math.round((r.pct || 0) * 100)}% in, ${lm0 ? (lm0[1] ? lm0[1] + "h " : "") + lm0[2] + "m" : "a bit"} to go`;
+    text(ctx, cl, RX + 34, y + 40, 170, new Font("Georgia-Italic", 11), col(r.done ? "#ffd7d7" : "#ffffff", 0.9));
+    rrect(ctx, RX + 34, y + 58, 150, 2, 1, col("#ffffff", 0.2)); rrect(ctx, RX + 34, y + 58, 150 * (r.done ? 1 : r.pct || 0), 2, 1, col(r.done ? "#ffffff" : RED));
+  });
+  // barcode + issue line
+  const bx = XW - 120, by = XH - 52;
+  rrect(ctx, bx - 6, by - 6, 104, 44, 2, col("#ffffff"));
+  for (let i = 0; i < 30; i++) rrect(ctx, bx + i * 3.1, by, rnd2(i + 4) > 0.5 ? 1.8 : 0.9, 24, 0, col("#000000"));
+  text(ctx, `v${VERSION} · ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`, bx - 6, by + 26, 104, Font.boldSystemFont(7), col("#000000"), "center");
+  return ctx.getImage();
+}
+
 // 6. TICKETS: each title is a cinema ticket. The big one is your latest; its tear-off stub shows
 // the progress. Three smaller tickets stack on the right.
 function ticketShape(ctx, x, y, w, h, stubX, fill, bg) {
@@ -1841,7 +1954,7 @@ async function buildWidgetInner() {
     else {
       const hasRows = card.rows && card.rows.length;
       if (FAMILY === "large") { setArt(w, await drawLargeSquare(card)); w.url = deepLink(card); return w; }
-      if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : XL_LAYOUT === "marquee" ? drawMarquee : XL_LAYOUT === "strip" ? drawStrip : XL_LAYOUT === "focus" ? drawFocus : XL_LAYOUT === "premiere" ? drawPremiere : XL_LAYOUT === "departures" ? drawDepartures : XL_LAYOUT === "tickets" ? drawTickets : XL_LAYOUT === "eki" ? drawEki : XL_LAYOUT === "cassette" ? drawCassette : drawRadar; const im = await xd(card); stage("drawn"); setArt(w, im); stage("image ready"); w.url = deepLink(card); return w; }
+      if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : XL_LAYOUT === "marquee" ? drawMarquee : XL_LAYOUT === "strip" ? drawStrip : XL_LAYOUT === "focus" ? drawFocus : XL_LAYOUT === "premiere" ? drawPremiere : XL_LAYOUT === "departures" ? drawDepartures : XL_LAYOUT === "tickets" ? drawTickets : XL_LAYOUT === "eki" ? drawEki : XL_LAYOUT === "cassette" ? drawCassette : XL_LAYOUT === "enso" ? drawEnso : XL_LAYOUT === "cover" ? drawCover : drawRadar; const im = await xd(card); stage("drawn"); setArt(w, im); stage("image ready"); w.url = deepLink(card); return w; }
       const draw = LAYOUT === "classic" ? drawClassic : LAYOUT === "slash" ? drawSlash : LAYOUT === "ticket" ? drawTicket
         : LAYOUT === "shelf" ? drawShelf : LAYOUT === "split" && hasRows ? drawSplit : drawCard;
       setArt(w, await draw(card)); w.url = deepLink(card);
