@@ -33,7 +33,7 @@ const ACCENT = "#ff4b3e";
 // "shelf"   = logo + big % on top, a row of posters (current one highlighted) along the bottom
 const LAYOUT = "slash";
 // Extra large (Mac desktop / iPad): "reel" | "shatter" | "radar"
-const XL_LAYOUT = "shatter";
+const XL_LAYOUT = "shatter";   // also: "marquee" | "strip" | "focus" (clear, labelled progress)
 let FAMILY = config.runsInWidget ? config.widgetFamily : (Device.isPhone() ? "medium" : "extraLarge");
 let IS_XL = FAMILY === "extraLarge" || FAMILY === "large";
 // Large square. On the Mac use THIS (via System Settings > Desktop & Dock > "Use iPhone widgets"):
@@ -849,9 +849,13 @@ function tc(ms) { const t = Math.max(0, Math.round(ms / 1000)), h = Math.floor(t
 async function xlImages(c) {
   stage("loading pictures");
   await Promise.all([
-    (async () => { c._bd = await loadImage(c.backdrop); if (!c._bd || XL_LAYOUT === "radar") c._poster = await loadImage(c.poster); })(),
+    (async () => {
+      if (XL_LAYOUT === "strip" && FAMILY !== "large") { c._poster = await loadImage(c.poster); return; }
+      c._bd = await loadImage(c.backdrop);
+      if (!c._bd || XL_LAYOUT === "radar" || XL_LAYOUT === "focus") c._poster = await loadImage(c.poster);
+    })(),
     ...(c.rows || []).map(async (r) => {
-      if (XL_LAYOUT === "radar" && FAMILY !== "large") { r._img = await loadImage(r.poster); return; }
+      if ((XL_LAYOUT === "radar" || CLEAR_XL.includes(XL_LAYOUT)) && FAMILY !== "large") { r._img = await loadImage(r.poster); return; }
       r._bd = await loadImage(r.backdrop);
       if (!r._bd) r._img = await loadImage(r.poster);
     }),
@@ -1217,6 +1221,108 @@ async function drawLargeSquare(c) {
   return ctx.getImage();
 }
 
+// =====================================================================
+// CLEAR XL designs: progress always spelled out ("62% watched · 48 min left", "✓ Finished")
+// =====================================================================
+const CLEAR_XL = ["marquee", "strip", "focus"];
+const short_ = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`);
+function heroStatus(c, info) {
+  if (info.watched) return { big: "✓ Finished", small: `watched ${ago(c.when)}`, pct: 1 };
+  if (info.upNext) {
+    const n = c.seasonEpisodes, seen = (c.seen || []).length;
+    return { big: info.notOut ? `E${c.showEpisode} out in ${info.d} day${info.d === 1 ? "" : "s"}` : `Up next: E${c.showEpisode}`, small: n ? `${seen} of ${n} episodes watched` : "ready to watch", pct: n ? Math.min(1, seen / n) : 0 };
+  }
+  return { big: `${Math.round(info.pct * 100)}% watched`, small: info.left ? `${short_(info.left)} left` : "", pct: info.pct };
+}
+function rowStatus(r) {
+  if (r.done) return { text: r.type === "movie" ? "✓ Finished" : r.line.replace(/^✓\s*/, "✓ "), pct: 1 };
+  const pc = Math.round((r.pct || 0) * 100), left = (r.line.match(/(\d+h \d+m|\d+m) left/) || [])[0];
+  const ep = (r.line.match(/^S\d+ E\d+/) || [])[0];
+  return { text: [ep, `${pc}% watched`, left].filter(Boolean).join(" · "), pct: r.pct || 0 };
+}
+function bar(ctx, x, y, w, h, pct, fill, track) {
+  rrect(ctx, x, y, w, h, h / 2, col(track || "#ffffff", track ? 1 : 0.16));
+  if (pct > 0) rrect(ctx, x, y, Math.max(h, w * Math.min(1, pct)), h, h / 2, col(fill));
+}
+
+// 1. MARQUEE: big backdrop, clear progress block, and an "Also in your list" panel on the right
+async function drawMarquee(c) {
+  const ctx = xlCtx("#09090b"), info = heroInfo(c), st = heroStatus(c, info); await xlImages(c);
+  if (c._bd) ctx.drawImageInRect(cropTo(c._bd, XW, XH, 0.3), new Rect(0, 0, XW, XH));
+  hgrad(ctx, 0, 520, 0, XH, "#09090b", 0.92, 0.25); vgrad(ctx, 0, XW, 200, XH, "#09090b", 0, 0.9);
+  const X = 28;
+  rrect(ctx, X, 28, 7, 7, 3.5, col(ACCENT)); text(ctx, info.kick, X + 13, 24, 300, Font.boldSystemFont(10), col("#ffffff", 0.85));
+  await drawLogo(ctx, c, X, 50, 300, 78, 52);
+  text(ctx, fit(subLine(c, info), 13, 380, 0.55), X, 140, 400, Font.semiboldSystemFont(13), col("#ffffff", 0.9));
+  // progress block
+  text(ctx, st.big, X, 236, 260, Font.heavySystemFont(20), col("#ffffff"));
+  text(ctx, st.small, X + 380 - 200, 241, 200, Font.semiboldSystemFont(13), col("#ffffff", 0.75), "right");
+  bar(ctx, X, 270, 380, 8, st.pct, ACCENT);
+  text(ctx, `${clock()} · v${VERSION}`, X, 312, 300, Font.boldSystemFont(8.5), col("#ffffff", 0.35));
+  // right panel
+  const PX = 456, PW = XW - PX - 20;
+  rrect(ctx, PX, 20, PW, XH - 40, 18, col("#0b0b0e", 0.82));
+  text(ctx, "ALSO IN YOUR LIST", PX + 16, 36, 200, Font.boldSystemFont(9), col("#ffffff", 0.5));
+  (c.rows || []).slice(0, 3).forEach((r, i) => {
+    const y = 60 + i * 92, rs = rowStatus(r);
+    if (r._img) ctx.drawImageInRect(cropTo(r._img, 48, 72, 0.2), new Rect(PX + 16, y, 48, 72)); else rrect(ctx, PX + 16, y, 48, 72, 4, col("#ffffff", 0.08));
+    const tx = PX + 76, tw = PW - 92;
+    text(ctx, fit(r.title, 13, tw, 0.58), tx, y + 4, tw + 30, Font.heavySystemFont(13), col("#ffffff"));
+    text(ctx, fit(rs.text, 10.5, tw, 0.52), tx, y + 24, tw + 30, Font.semiboldSystemFont(10.5), col(r.done ? "#9be59b" : "#ffffff", r.done ? 0.95 : 0.75));
+    bar(ctx, tx, y + 50, tw, 5, rs.pct, r.done ? "#ffffff" : ACCENT);
+  });
+  return ctx.getImage();
+}
+
+// 2. STRIP: four poster cards side by side, each with its own labelled bar
+async function drawStrip(c) {
+  const ctx = xlCtx("#0a0a0c"), info = heroInfo(c), st = heroStatus(c, info); await xlImages(c);
+  rrect(ctx, 24, 25, 7, 7, 3.5, col(ACCENT)); text(ctx, "CONTINUE WATCHING", 37, 21, 300, Font.boldSystemFont(10), col("#ffffff", 0.85));
+  text(ctx, `${clock()} · v${VERSION}`, XW - 24 - 220, 22, 220, Font.boldSystemFont(8.5), col("#ffffff", 0.35), "right");
+  const items = [{ title: c.title, img: c._poster || c._bd, status: [info.ep, st.big, st.small].filter(Boolean).join(" · "), pct: st.pct, hero: true, done: info.watched }]
+    .concat((c.rows || []).slice(0, 3).map((r) => { const rs = rowStatus(r); return { title: r.title, img: r._img || r._bd, status: rs.text, pct: rs.pct, done: r.done }; }));
+  const gap = 14, cw = (XW - 48 - gap * 3) / 4, ch = 218, Y = 50;
+  items.forEach((it, i) => {
+    const x = 24 + i * (cw + gap);
+    if (it.img) ctx.drawImageInRect(cropTo(it.img, cw, ch, 0.2), new Rect(x, Y, cw, ch)); else rrect(ctx, x, Y, cw, ch, 8, col("#ffffff", 0.06));
+    if (it.hero) { ctx.setStrokeColor(col(ACCENT)); ctx.setLineWidth(3); ctx.strokeRect(new Rect(x + 1.5, Y + 1.5, cw - 3, ch - 3)); rrect(ctx, x + 8, Y + 8, 46, 16, 8, col(ACCENT)); text(ctx, "LATEST", x + 8, Y + 10, 46, Font.heavySystemFont(8), col("#ffffff"), "center"); }
+    text(ctx, fit(it.title, 12.5, cw - 4, 0.6), x, Y + ch + 10, cw + 20, Font.heavySystemFont(12.5), col("#ffffff"));
+    text(ctx, fit(it.status, 10, cw - 2, 0.5), x, Y + ch + 30, cw + 30, Font.semiboldSystemFont(10), col(it.done ? "#9be59b" : "#ffffff", it.done ? 0.95 : 0.75));
+    bar(ctx, x, Y + ch + 52, cw, 5, it.pct, it.done ? "#ffffff" : ACCENT);
+  });
+  return ctx.getImage();
+}
+
+// 3. FOCUS: poster + one huge, plain number for the current title; a short checklist of the rest
+async function drawFocus(c) {
+  const ctx = xlCtx("#0a0809"), info = heroInfo(c), st = heroStatus(c, info); await xlImages(c);
+  if (c._bd) { ctx.drawImageInRect(cropTo(c._bd, XW, XH, 0.3), new Rect(0, 0, XW, XH)); ctx.setFillColor(col("#0a0809", 0.82)); ctx.fillRect(new Rect(0, 0, XW, XH)); }
+  const P = c._poster || c._bd;
+  if (P) ctx.drawImageInRect(cropTo(P, 172, 258, 0.2), new Rect(28, 50, 172, 258));
+  ctx.setStrokeColor(col("#ffffff", 0.15)); ctx.setLineWidth(1); ctx.strokeRect(new Rect(28, 50, 172, 258));
+  const X = 224;
+  rrect(ctx, X, 54, 7, 7, 3.5, col(ACCENT)); text(ctx, info.kick, X + 13, 50, 260, Font.boldSystemFont(10), col("#ffffff", 0.85));
+  text(ctx, fit(c.title, 22, 250, 0.58), X, 70, 280, Font.heavySystemFont(22), col("#ffffff"));
+  text(ctx, fit([info.ep, c.epName].filter(Boolean).join("  ") || subLine(c, info), 12, 250, 0.55), X, 100, 280, Font.semiboldSystemFont(12), col("#ffffff", 0.75));
+  const big = info.watched ? "✓" : info.upNext ? `E${c.showEpisode}` : `${Math.round(info.pct * 100)}%`;
+  text(ctx, big, X - 3, 132, 260, COND(84), col("#ffffff"));
+  text(ctx, info.watched ? `Finished · ${ago(c.when)}` : st.big.replace(/^\d+% /, "") + (st.small ? ` · ${st.small}` : ""), X, 236, 260, Font.heavySystemFont(13), col("#ffffff", 0.9));
+  bar(ctx, X, 262, 236, 8, st.pct, ACCENT);
+  text(ctx, `${clock()} · v${VERSION}`, X, 292, 260, Font.boldSystemFont(8.5), col("#ffffff", 0.35));
+  // checklist
+  const LX = 492, LW = XW - LX - 24;
+  text(ctx, "ALSO WATCHING", LX, 50, 200, Font.boldSystemFont(9), col("#ffffff", 0.5));
+  (c.rows || []).slice(0, 3).forEach((r, i) => {
+    const y = 76 + i * 76, rs = rowStatus(r);
+    if (r.done) { rrect(ctx, LX, y + 2, 18, 18, 9, col("#ffffff")); text(ctx, "✓", LX, y + 3, 18, Font.heavySystemFont(11), col("#0a0809"), "center"); }
+    else strokeCircle(ctx, LX + 9, y + 11, 8, col("#ffffff", 0.55), 1.6);
+    text(ctx, fit(r.title, 13, LW - 30, 0.58), LX + 28, y, LW, Font.heavySystemFont(13), col("#ffffff"));
+    text(ctx, fit(rs.text, 10.5, LW - 30, 0.52), LX + 28, y + 20, LW, Font.semiboldSystemFont(10.5), col(r.done ? "#9be59b" : "#ffffff", r.done ? 0.95 : 0.7));
+    bar(ctx, LX + 28, y + 42, LW - 28, 4, rs.pct, r.done ? "#ffffff" : ACCENT);
+  });
+  return ctx.getImage();
+}
+
 function messageCard(title, body) {
   const ctx = new DrawContext();
   ctx.size = new Size(W, H); ctx.opaque = true; ctx.respectScreenScale = true;
@@ -1383,7 +1489,7 @@ async function buildWidgetInner() {
     else {
       const hasRows = card.rows && card.rows.length;
       if (FAMILY === "large") { setArt(w, await drawLargeSquare(card)); w.url = deepLink(card); return w; }
-      if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : drawRadar; const im = await xd(card); stage("drawn"); setArt(w, im); stage("image ready"); w.url = deepLink(card); return w; }
+      if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : XL_LAYOUT === "marquee" ? drawMarquee : XL_LAYOUT === "strip" ? drawStrip : XL_LAYOUT === "focus" ? drawFocus : drawRadar; const im = await xd(card); stage("drawn"); setArt(w, im); stage("image ready"); w.url = deepLink(card); return w; }
       const draw = LAYOUT === "classic" ? drawClassic : LAYOUT === "slash" ? drawSlash : LAYOUT === "ticket" ? drawTicket
         : LAYOUT === "shelf" ? drawShelf : LAYOUT === "split" && hasRows ? drawSplit : drawCard;
       setArt(w, await draw(card)); w.url = deepLink(card);
