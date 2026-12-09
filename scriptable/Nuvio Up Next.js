@@ -852,10 +852,13 @@ async function xlImages(c) {
   await Promise.all([
     (async () => {
       if (XL_LAYOUT === "strip" && FAMILY !== "large") { c._poster = await loadImage(c.poster); return; }
+      if (["deck", "slashxl"].includes(XL_LAYOUT) && FAMILY !== "large") { [c._bd, c._poster] = await Promise.all([loadImage(c.backdrop), loadImage(c.poster)]); return; }
       c._bd = await loadImage(c.backdrop);
       if (!c._bd || XL_LAYOUT === "radar" || XL_LAYOUT === "focus") c._poster = await loadImage(c.poster);
     })(),
     ...(c.rows || []).map(async (r) => {
+      const NEED = { cinema: "lb", player: "l", sun: "l", deck: "lp", slashxl: "lp" }[XL_LAYOUT];
+      if (NEED && FAMILY !== "large") { [r._logo, r._bd, r._img] = await Promise.all([NEED.includes("l") ? loadImage(r.logo) : null, NEED.includes("b") ? loadImage(r.backdrop) : null, NEED.includes("p") ? loadImage(r.poster) : null]); return; }
       if (["premiere", "departures", "tickets", "eki", "cassette", "enso", "cover", "kanji", "hud"].includes(XL_LAYOUT) && FAMILY !== "large") {
         [r._logo, r._bd] = await Promise.all([loadImage(r.logo), ["departures", "eki", "cassette", "enso", "cover", "kanji", "hud"].includes(XL_LAYOUT) ? null : loadImage(r.backdrop)]); return;
       }
@@ -1228,7 +1231,7 @@ async function drawLargeSquare(c) {
 // =====================================================================
 // CLEAR XL designs: progress always spelled out ("62% watched · 48 min left", "✓ Finished")
 // =====================================================================
-const CLEAR_XL = ["marquee", "strip", "focus", "premiere", "departures", "tickets", "eki", "cassette", "enso", "cover", "kanji", "hud"];
+const CLEAR_XL = ["marquee", "strip", "focus", "premiere", "departures", "tickets", "eki", "cassette", "enso", "cover", "kanji", "hud", "cinema", "player", "sun", "deck", "slashxl"];
 const short_ = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`);
 function heroStatus(c, info) {
   if (info.watched) return { big: "✓ Finished", small: `watched ${ago(c.when)}`, pct: 1 };
@@ -1865,6 +1868,206 @@ async function drawHud(c) {
   return ctx.getImage();
 }
 
+
+// ---- shared bits for the clean dark set ----
+function leftOf(r) { const m = r.done ? null : (r.line || "").match(/(?:(\d+)h )?(\d+)m left/); return m ? `${m[1] ? m[1] + "h " : ""}${m[2]}m left` : ""; }
+function poly(ctx, pts, fill) { const p = new Path(); p.move(new Point(pts[0][0], pts[0][1])); pts.slice(1).forEach(([x, y]) => p.addLine(new Point(x, y))); p.closeSubpath(); ctx.addPath(p); ctx.setFillColor(fill); ctx.fillPath(); }
+function ring(ctx, cx, cy, R, r, a0, a1, fill) {   // donut wedge between angles (radians)
+  const n = Math.max(4, Math.ceil(Math.abs(a1 - a0) / 0.04)), pts = [];
+  for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; pts.push([cx + Math.cos(a) * R, cy + Math.sin(a) * R]); }
+  for (let i = n; i >= 0; i--) { const a = a0 + (a1 - a0) * i / n; pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]); }
+  poly(ctx, pts, fill);
+}
+function pill(ctx, x, y, t, fs, bg, fg, padX = 14, h = 0) { const w = estW(t, fs, 0.6) + padX * 2, hh = h || fs + 14; rrect(ctx, x, y, w, hh, hh / 2, col(bg)); text(ctx, t, x, y + (hh - fs) / 2 - 1.5, w, Font.heavySystemFont(fs), col(fg), "center"); return w; }
+function playTri(ctx, x, y, s, color) { poly(ctx, [[x, y], [x + s * 0.9, y + s / 2], [x, y + s]], col(color)); }
+function heroLines(c, info) {
+  const pctN = Math.round(info.pct * 100);
+  return {
+    kick: info.watched ? "JUST WATCHED" : info.upNext ? "UP NEXT" : "CONTINUE WATCHING",
+    big: info.watched ? "✓" : info.upNext ? `E${c.showEpisode}` : `${pctN}%`,
+    sub: info.watched ? `Finished ${ago(c.when)}` : info.upNext ? (c.epTitle || `Episode ${c.showEpisode}`) : info.left ? `${hm(info.left)} left` : "",
+    btn: info.watched ? "Watch again" : info.upNext ? `Play E${c.showEpisode}` : "Resume",
+  };
+}
+
+// 13. CINEMA: clean streaming-app hero. Full-bleed backdrop, big logo, a Resume pill and a thin
+// bar; your other titles as backdrop cards along the bottom right.
+async function drawCinema(c) {
+  const ctx = xlCtx("#000000"), info = heroInfo(c), st = heroStatus(c, info), L = heroLines(c, info); await xlImages(c);
+  const lg = await heroLogo(c);
+  if (c._bd) ctx.drawImageInRect(cropTo(c._bd, XW, XH, 0.3), new Rect(0, 0, XW, XH));
+  hgrad(ctx, 0, 480, 0, XH, "#000000", 0.9, 0); vgrad(ctx, 0, XW, 140, XH, "#000000", 0, 0.96); vgrad(ctx, 0, XW, 0, 60, "#000000", 0.5, 0);
+  text(ctx, L.kick.split("").join(" "), 28, 22, 360, Font.heavySystemFont(8.5), col("#ffffff", 0.7));
+  text(ctx, `${clock()} · v${VERSION}`, XW - 26 - 240, 22, 240, Font.boldSystemFont(8), col("#ffffff", 0.45), "right");
+  logoIn(ctx, lg, c.title, 28, 44, 290, 92, 56);
+  text(ctx, fit(subLine(c, info), 11, 320, 0.55), 28, 146, 340, Font.semiboldSystemFont(11), col("#ffffff", 0.75));
+  // resume pill + bar
+  const bw = pill(ctx, 28, 172, `     ${L.btn}`, 12, "#ffffff", "#000000", 16, 32);
+  playTri(ctx, 44, 182, 12, "#000000");
+  if (!info.watched && !info.upNext) {
+    rrect(ctx, 28 + bw + 16, 186, 150, 4, 2, col("#ffffff", 0.25)); rrect(ctx, 28 + bw + 16, 186, 150 * st.pct, 4, 2, col("#ffffff"));
+    text(ctx, L.sub, 28 + bw + 16, 194, 200, Font.semiboldSystemFont(10), col("#ffffff", 0.75));
+  } else text(ctx, L.sub, 28 + bw + 16, 181, 260, Font.semiboldSystemFont(11), col("#ffffff", 0.8));
+  // cards
+  const rows = (c.rows || []).slice(0, 3), cw = 156, ch = 88, gap = 10, x0 = XW - 24 - 3 * cw - 2 * gap, cy = 236;
+  rows.forEach((r, i) => {
+    const x = x0 + i * (cw + gap), rs = rowStatus(r);
+    if (r._bd) ctx.drawImageInRect(cropTo(r._bd, cw, ch, 0.3), new Rect(x, cy, cw, ch)); else rrect(ctx, x, cy, cw, ch, 8, col("#1b1b1f"));
+    vgrad(ctx, x, x + cw, cy + 20, cy + ch, "#000000", 0.1, 0.85);
+    logoIn(ctx, r._logo, r.title, x + 12, cy + 18, cw - 24, 40, 16, "center");
+    rrect(ctx, x, cy + ch - 4, cw, 4, 0, col("#ffffff", 0.2)); rrect(ctx, x, cy + ch - 4, cw * rs.pct, 4, 0, col(r.done ? "#ffffff" : ACCENT));
+    text(ctx, r.done ? "✓ Watched" : `${Math.round((r.pct || 0) * 100)}% · ${leftOf(r)}`, x, cy + ch + 7, cw, Font.semiboldSystemFont(9.5), col("#ffffff", 0.7));
+  });
+  return ctx.getImage();
+}
+
+// 14. PLAYER: the screen you'd see if you paused it. Big scrubber along the bottom with a
+// preview frame floating above your exact spot, elapsed and remaining time.
+async function drawPlayer(c) {
+  const ctx = xlCtx("#000000"), info = heroInfo(c), st = heroStatus(c, info), L = heroLines(c, info); await xlImages(c);
+  const lg = await heroLogo(c);
+  if (c._bd) { ctx.drawImageInRect(cropTo(c._bd, XW, XH, 0.3), new Rect(0, 0, XW, XH)); ctx.setFillColor(col("#000000", 0.35)); ctx.fillRect(new Rect(0, 0, XW, XH)); }
+  hgrad(ctx, 0, 420, 0, XH, "#000000", 0.75, 0); vgrad(ctx, 0, XW, XH - 140, XH, "#000000", 0, 0.92); vgrad(ctx, 0, XW, 0, 70, "#000000", 0.6, 0);
+  // top bar
+  rrect(ctx, 26, 20, 3.5, 12, 1, col("#ffffff")); rrect(ctx, 32, 20, 3.5, 12, 1, col("#ffffff"));
+  text(ctx, info.watched ? "ENDED" : "PAUSED", 44, 20, 120, Font.heavySystemFont(10), col("#ffffff"));
+  text(ctx, `${clock()} · v${VERSION}`, XW - 26 - 240, 21, 240, Font.boldSystemFont(8), col("#ffffff", 0.5), "right");
+  logoIn(ctx, lg, c.title, 28, 52, 270, 86, 52);
+  text(ctx, fit(subLine(c, info), 11, 320, 0.55), 28, 146, 340, Font.semiboldSystemFont(11), col("#ffffff", 0.75));
+  // big play button
+  const px = 28, py = 176;
+  const e = new Path(); e.addEllipse(new Rect(px, py, 44, 44)); ctx.addPath(e); ctx.setFillColor(col("#ffffff")); ctx.fillPath();
+  playTri(ctx, px + 17, py + 13, 18, "#000000");
+  text(ctx, L.btn, px + 56, py + 6, 200, Font.heavySystemFont(14), col("#ffffff"));
+  text(ctx, L.sub, px + 56, py + 25, 220, Font.semiboldSystemFont(10.5), col("#ffffff", 0.7));
+  // scrubber
+  const SX = 28, SW = XW - 56, SY = XH - 30, p = st.pct, kx = SX + SW * p;
+  rrect(ctx, SX, SY - 2.5, SW, 5, 2.5, col("#ffffff", 0.25));
+  rrect(ctx, SX, SY - 2.5, Math.max(5, SW * p), 5, 2.5, col(ACCENT));
+  const k = new Path(); k.addEllipse(new Rect(kx - 8, SY - 8, 16, 16)); ctx.addPath(k); ctx.setFillColor(col(ACCENT)); ctx.fillPath();
+  const dur = c.duration || 0, pos = info.watched ? dur : c.position || 0;
+  text(ctx, dur ? tc(pos) : "", SX, SY + 8, 120, Font.heavySystemFont(9), col("#ffffff", 0.85));
+  text(ctx, dur ? `-${tc(dur - pos)}` : "", SX + SW - 120, SY + 8, 120, Font.heavySystemFont(9), col("#ffffff", 0.85), "right");
+  // preview frame above the knob
+  if (c._bd && !info.watched) {
+    const fw = 128, fh = 72, fx = Math.max(SX, Math.min(SX + SW - fw, kx - fw / 2)), fy = SY - 22 - fh;
+    rrect(ctx, fx - 2, fy - 2, fw + 4, fh + 4, 4, col("#ffffff"));
+    ctx.drawImageInRect(cropTo(c._bd, fw, fh, 0.35), new Rect(fx, fy, fw, fh));
+    text(ctx, dur ? tc(pos) : `${Math.round(p * 100)}%`, fx, fy + fh - 16, fw, Font.heavySystemFont(9), col("#ffffff"), "center");
+    poly(ctx, [[kx - 6, fy + fh + 2], [kx + 6, fy + fh + 2], [kx, fy + fh + 9]], col("#ffffff"));
+  }
+  // more in your list
+  const rows = (c.rows || []).slice(0, 3), RX = XW - 220;
+  text(ctx, "Y O U R   L I S T", RX, 52, 200, Font.heavySystemFont(8), col("#ffffff", 0.6));
+  rows.forEach((r, i) => {
+    const y = 70 + i * 54, rs = rowStatus(r);
+    rrect(ctx, RX - 10, y - 4, 206, 48, 8, col("#000000", 0.45));
+    logoIn(ctx, r._logo, r.title, RX, y, 96, 28, 14);
+    text(ctx, r.done ? "✓" : `${Math.round((r.pct || 0) * 100)}%`, RX + 120, y + 2, 66, COND(20), col(r.done ? "#ffffff" : ACCENT), "right");
+    text(ctx, r.done ? "Watched" : leftOf(r), RX, y + 30, 120, Font.semiboldSystemFont(8.5), col("#ffffff", 0.65));
+    rrect(ctx, RX + 100, y + 34, 86, 3, 1.5, col("#ffffff", 0.2)); rrect(ctx, RX + 100, y + 34, 86 * rs.pct, 3, 1.5, col(r.done ? "#ffffff" : ACCENT));
+  });
+  return ctx.getImage();
+}
+
+// 15. SUN: flat and solid. Black, a huge red donut that bleeds off the edge and fills as you
+// watch, giant condensed number in the middle, nothing else in the way.
+async function drawSun(c) {
+  const RED = "#ff2a2a", ctx = xlCtx("#000000"), info = heroInfo(c), st = heroStatus(c, info), L = heroLines(c, info); await xlImages(c);
+  const lg = await heroLogo(c);
+  const cx = 560, cy = 182, R = 158, r = 108, p = Math.max(0.002, st.pct);
+  ring(ctx, cx, cy, R, r, -Math.PI / 2, Math.PI * 1.5, col("#2a0708"));
+  ring(ctx, cx, cy, R, r, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2, col(RED));
+  const tip = -Math.PI / 2 + p * Math.PI * 2;
+  if (!info.watched) rrect(ctx, cx + Math.cos(tip) * (r - 4) - 0, cy + Math.sin(tip) * (r - 4), 0, 0, 0, col(RED));
+  text(ctx, L.big, cx - 110, cy - 58, 220, COND(info.watched ? 100 : 92), col("#ffffff"), "center");
+  text(ctx, info.watched ? "WATCHED" : info.upNext ? "UP NEXT" : info.left ? `${hm(info.left).toUpperCase()} LEFT` : "", cx - 110, cy + 42, 220, Font.heavySystemFont(11), col(RED), "center");
+  // left column
+  rrect(ctx, 28, 26, 28, 4, 2, col(RED));
+  text(ctx, L.kick.split("").join(" "), 28, 36, 300, Font.heavySystemFont(8.5), col("#ffffff", 0.75));
+  logoIn(ctx, lg, c.title, 28, 56, 300, 92, 56);
+  text(ctx, fit(subLine(c, info), 11, 320, 0.55), 28, 156, 330, Font.semiboldSystemFont(11), col("#ffffff", 0.6));
+  const rows = (c.rows || []).slice(0, 3);
+  rows.forEach((rw, i) => {
+    const y = 196 + i * 48, rs = rowStatus(rw);
+    rrect(ctx, 28, y, 330, 40, 8, col("#111112"));
+    rrect(ctx, 28, y, 4, 40, 2, col(rw.done ? "#ffffff" : RED));
+    logoIn(ctx, rw._logo, rw.title, 42, y + 6, 110, 28, 14);
+    text(ctx, rw.done ? "WATCHED" : leftOf(rw).toUpperCase(), 164, y + 14, 110, Font.heavySystemFont(8.5), col("#ffffff", 0.6));
+    text(ctx, rw.done ? "✓" : `${Math.round((rw.pct || 0) * 100)}%`, 280, y + 7, 66, COND(22), col(rw.done ? "#ffffff" : RED), "right");
+  });
+  text(ctx, `${clock()} · v${VERSION}`, XW - 18 - 200, XH - 18, 200, Font.boldSystemFont(7.5), col("#ffffff", 0.35), "right");
+  return ctx.getImage();
+}
+
+// 16. DECK: your list as a stack of poster cards, the current one on top. Big number and bar
+// beside it; the cards behind dim the further back they are.
+async function drawDeck(c) {
+  const ctx = xlCtx("#050505"), info = heroInfo(c), st = heroStatus(c, info), L = heroLines(c, info); await xlImages(c);
+  const lg = await heroLogo(c);
+  if (c._bd) { ctx.drawImageInRect(cropTo(c._bd, XW, XH, 0.3), new Rect(0, 0, XW, XH)); ctx.setFillColor(col("#050505", 0.82)); ctx.fillRect(new Rect(0, 0, XW, XH)); }
+  const rows = (c.rows || []).slice(0, 3), PW = 168, PH = 252, PX = 34, PY = 54;
+  // back cards (furthest first)
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i], off = (i + 1) * 34, sh = (i + 1) * 12, x = PX + off, y = PY - sh / 2 + 6, w = PW - sh * 0.6, h = PH - sh;
+    rrect(ctx, x - 1, y - 1, w + 2, h + 2, 10, col("#000000", 0.6));
+    if (r._img) ctx.drawImageInRect(r._img, new Rect(x, y, w, h)); else rrect(ctx, x, y, w, h, 10, col("#1a1a1c"));
+    ctx.setFillColor(col("#050505", 0.25 + i * 0.18)); ctx.fillRect(new Rect(x, y, w, h));
+    rrect(ctx, x, y + h - 4, w, 4, 0, col("#ffffff", 0.2)); rrect(ctx, x, y + h - 4, w * rowStatus(r).pct, 4, 0, col(r.done ? "#ffffff" : ACCENT));
+  }
+  rrect(ctx, PX - 3, PY - 3, PW + 6, PH + 6, 12, col("#000000", 0.7));
+  if (c._poster) ctx.drawImageInRect(c._poster, new Rect(PX, PY, PW, PH)); else if (c._bd) ctx.drawImageInRect(cropTo(c._bd, PW, PH, 0.3), new Rect(PX, PY, PW, PH));
+  rrect(ctx, PX, PY + PH - 5, PW, 5, 0, col("#ffffff", 0.25)); rrect(ctx, PX, PY + PH - 5, PW * st.pct, 5, 0, col(info.watched ? "#ffffff" : ACCENT));
+  // right side
+  const RX = 370;
+  text(ctx, L.kick.split("").join(" "), RX, 30, 330, Font.heavySystemFont(8.5), col(ACCENT));
+  logoIn(ctx, lg, c.title, RX, 46, 320, 80, 48);
+  text(ctx, fit(subLine(c, info), 11, 330, 0.55), RX, 132, 340, Font.semiboldSystemFont(11), col("#ffffff", 0.65));
+  text(ctx, L.big, RX - 3, 146, 220, COND(62), col("#ffffff"));
+  text(ctx, L.sub.toUpperCase(), RX, 214, 320, Font.heavySystemFont(11), col("#ffffff", 0.85));
+  rrect(ctx, RX, 236, XW - 28 - RX, 6, 3, col("#ffffff", 0.18)); rrect(ctx, RX, 236, (XW - 28 - RX) * st.pct, 6, 3, col(info.watched ? "#ffffff" : ACCENT));
+  text(ctx, "IN THE STACK", RX, 258, 200, Font.heavySystemFont(8), col("#ffffff", 0.5));
+  rows.forEach((r, i) => {
+    const x = RX + i * 112, y = 274;
+    logoIn(ctx, r._logo, r.title, x, y, 96, 30, 13);
+    text(ctx, r.done ? "✓ Watched" : `${Math.round((r.pct || 0) * 100)}% · ${leftOf(r)}`, x, y + 38, 108, Font.semiboldSystemFont(8.5), col("#ffffff", 0.7));
+  });
+  text(ctx, `${clock()} · v${VERSION}`, XW - 24 - 200, 30, 200, Font.boldSystemFont(7.5), col("#ffffff", 0.35), "right");
+  return ctx.getImage();
+}
+
+// 17. SLASH XL: the iPhone medium you liked, scaled up. Backdrop on the left, a red diagonal cut,
+// dark panel on the right with the rest of your list stepping down the cut, barcode progress.
+async function drawSlashXL(c) {
+  const ctx = xlCtx("#0b0b0c"), info = heroInfo(c), st = heroStatus(c, info), L = heroLines(c, info); await xlImages(c);
+  const lg = await heroLogo(c);
+  if (c._bd) ctx.drawImageInRect(cropTo(c._bd, 470, XH, 0.3), new Rect(0, 0, 470, XH));
+  hgrad(ctx, 0, 330, 0, XH, "#000000", 0.82, 0); vgrad(ctx, 0, 470, XH - 150, XH, "#000000", 0, 0.92);
+  const T = 470, B = 360; // cut x at top and bottom
+  poly(ctx, [[T, 0], [XW, 0], [XW, XH], [B, XH]], col("#0b0b0c"));
+  poly(ctx, [[T - 7, 0], [T, 0], [B, XH], [B - 7, XH]], col(ACCENT));
+  // hero
+  text(ctx, L.kick.split("").join(" "), 26, 24, 300, Font.heavySystemFont(8.5), col("#ffffff", 0.8));
+  logoIn(ctx, lg, c.title, 26, 42, 280, 88, 52);
+  text(ctx, fit(subLine(c, info), 11, 300, 0.55), 26, 136, 320, Font.semiboldSystemFont(11), col("#ffffff", 0.75));
+  text(ctx, L.big, 22, 214, 220, COND(84), col("#ffffff"));
+  text(ctx, L.sub.toUpperCase(), 26, 306, 280, Font.heavySystemFont(11), col("#ffffff", 0.9));
+  barcode(ctx, 26, XH - 18, 300, st.pct, 52);
+  // right list stepping down the cut
+  const edge = (y) => T + (B - T) * (y / XH);
+  text(ctx, "R E C E N T", edge(30) + 26, 22, 200, Font.heavySystemFont(9), col(ACCENT));
+  (c.rows || []).slice(0, 3).forEach((r, i) => {
+    const y = 48 + i * 100, x = edge(y + 40) + 24, rs = rowStatus(r), w = XW - 22 - x;
+    if (r._img) { rrect(ctx, x - 1, y - 1, 58, 86, 6, col("#000000")); ctx.drawImageInRect(r._img, new Rect(x, y, 56, 84)); }
+    logoIn(ctx, r._logo, r.title, x + 68, y + 4, w - 70, 34, 15);
+    text(ctx, r.done ? "✓" : `${Math.round((r.pct || 0) * 100)}%`, x + 68, y + 42, 80, COND(22), col(r.done ? "#ffffff" : ACCENT));
+    text(ctx, r.done ? "WATCHED" : leftOf(r).toUpperCase(), x + 118, y + 50, w - 120, Font.heavySystemFont(8), col("#ffffff", 0.6));
+    rrect(ctx, x + 68, y + 76, w - 70, 3, 1.5, col("#ffffff", 0.18)); rrect(ctx, x + 68, y + 76, (w - 70) * rs.pct, 3, 1.5, col(r.done ? "#ffffff" : ACCENT));
+  });
+  text(ctx, `${clock()} · v${VERSION}`, XW - 20 - 200, XH - 18, 200, Font.boldSystemFont(7.5), col("#ffffff", 0.35), "right");
+  return ctx.getImage();
+}
+
 // 6. TICKETS: each title is a cinema ticket. The big one is your latest; its tear-off stub shows
 // the progress. Three smaller tickets stack on the right.
 function ticketShape(ctx, x, y, w, h, stubX, fill, bg) {
@@ -2071,7 +2274,7 @@ async function buildWidgetInner() {
     else {
       const hasRows = card.rows && card.rows.length;
       if (FAMILY === "large") { setArt(w, await drawLargeSquare(card)); w.url = deepLink(card); return w; }
-      if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : XL_LAYOUT === "marquee" ? drawMarquee : XL_LAYOUT === "strip" ? drawStrip : XL_LAYOUT === "focus" ? drawFocus : XL_LAYOUT === "premiere" ? drawPremiere : XL_LAYOUT === "departures" ? drawDepartures : XL_LAYOUT === "tickets" ? drawTickets : XL_LAYOUT === "eki" ? drawEki : XL_LAYOUT === "cassette" ? drawCassette : XL_LAYOUT === "enso" ? drawEnso : XL_LAYOUT === "cover" ? drawCover : XL_LAYOUT === "kanji" ? drawKanji : XL_LAYOUT === "hud" ? drawHud : drawRadar; const im = await xd(card); stage("drawn"); setArt(w, im); stage("image ready"); w.url = deepLink(card); return w; }
+      if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : XL_LAYOUT === "marquee" ? drawMarquee : XL_LAYOUT === "strip" ? drawStrip : XL_LAYOUT === "focus" ? drawFocus : XL_LAYOUT === "premiere" ? drawPremiere : XL_LAYOUT === "departures" ? drawDepartures : XL_LAYOUT === "tickets" ? drawTickets : XL_LAYOUT === "eki" ? drawEki : XL_LAYOUT === "cassette" ? drawCassette : XL_LAYOUT === "enso" ? drawEnso : XL_LAYOUT === "cover" ? drawCover : XL_LAYOUT === "kanji" ? drawKanji : XL_LAYOUT === "hud" ? drawHud : XL_LAYOUT === "cinema" ? drawCinema : XL_LAYOUT === "player" ? drawPlayer : XL_LAYOUT === "sun" ? drawSun : XL_LAYOUT === "deck" ? drawDeck : XL_LAYOUT === "slashxl" ? drawSlashXL : drawRadar; const im = await xd(card); stage("drawn"); setArt(w, im); stage("image ready"); w.url = deepLink(card); return w; }
       const draw = LAYOUT === "classic" ? drawClassic : LAYOUT === "slash" ? drawSlash : LAYOUT === "ticket" ? drawTicket
         : LAYOUT === "shelf" ? drawShelf : LAYOUT === "split" && hasRows ? drawSplit : drawCard;
       setArt(w, await draw(card)); w.url = deepLink(card);
