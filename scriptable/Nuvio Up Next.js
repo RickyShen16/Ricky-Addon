@@ -856,8 +856,8 @@ async function xlImages(c) {
       if (!c._bd || XL_LAYOUT === "radar" || XL_LAYOUT === "focus") c._poster = await loadImage(c.poster);
     })(),
     ...(c.rows || []).map(async (r) => {
-      if (["premiere", "departures", "tickets", "eki", "cassette", "enso", "cover"].includes(XL_LAYOUT) && FAMILY !== "large") {
-        [r._logo, r._bd] = await Promise.all([loadImage(r.logo), ["departures", "eki", "cassette", "enso", "cover"].includes(XL_LAYOUT) ? null : loadImage(r.backdrop)]); return;
+      if (["premiere", "departures", "tickets", "eki", "cassette", "enso", "cover", "kanji", "hud"].includes(XL_LAYOUT) && FAMILY !== "large") {
+        [r._logo, r._bd] = await Promise.all([loadImage(r.logo), ["departures", "eki", "cassette", "enso", "cover", "kanji", "hud"].includes(XL_LAYOUT) ? null : loadImage(r.backdrop)]); return;
       }
       if ((XL_LAYOUT === "radar" || CLEAR_XL.includes(XL_LAYOUT)) && FAMILY !== "large") { r._img = await loadImage(r.poster); return; }
       r._bd = await loadImage(r.backdrop);
@@ -1228,7 +1228,7 @@ async function drawLargeSquare(c) {
 // =====================================================================
 // CLEAR XL designs: progress always spelled out ("62% watched · 48 min left", "✓ Finished")
 // =====================================================================
-const CLEAR_XL = ["marquee", "strip", "focus", "premiere", "departures", "tickets", "eki", "cassette", "enso", "cover"];
+const CLEAR_XL = ["marquee", "strip", "focus", "premiere", "departures", "tickets", "eki", "cassette", "enso", "cover", "kanji", "hud"];
 const short_ = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`);
 function heroStatus(c, info) {
   if (info.watched) return { big: "✓ Finished", small: `watched ${ago(c.when)}`, pct: 1 };
@@ -1748,6 +1748,123 @@ async function drawCover(c) {
   return ctx.getImage();
 }
 
+
+// 11. KANJI: anime title-card. Red-graded backdrop, giant vertical kanji down the right edge,
+// bold condensed numbers, and progress as a katana whose blade glows red as you watch.
+function glowText(ctx, t, x, y, w, font, color, align = "left", a = 0.22) {
+  for (const [dx, dy] of [[-1.2, 0], [1.2, 0], [0, -1.2], [0, 1.2]]) text(ctx, t, x + dx, y + dy, w, font, col(color, a), align);
+  text(ctx, t, x, y, w, font, col(color), align);
+}
+function katanaBar(ctx, x, y, w, pct, red) {
+  const HW = 78, gx = x + HW, bx = gx + 10, bw = w - HW - 10 - 16;
+  // handle: dark wrap with gold diamonds, pommel
+  rrect(ctx, x, y - 6, HW, 12, 4, col("#16120f"));
+  for (let i = 0; i < 8; i++) { const cx = x + 8 + i * 8.6, p = new Path(); p.move(new Point(cx, y - 4)); p.addLine(new Point(cx + 3.2, y)); p.addLine(new Point(cx, y + 4)); p.addLine(new Point(cx - 3.2, y)); p.closeSubpath(); ctx.addPath(p); ctx.setFillColor(col("#c9a24a")); ctx.fillPath(); }
+  rrect(ctx, x - 4, y - 7, 6, 14, 2, col("#c9a24a"));
+  // guard
+  const g = new Path(); g.addEllipse(new Rect(gx - 2, y - 13, 12, 26)); ctx.addPath(g); ctx.setFillColor(col("#c9a24a")); ctx.fillPath();
+  const g2 = new Path(); g2.addEllipse(new Rect(gx + 1, y - 9, 6, 18)); ctx.addPath(g2); ctx.setFillColor(col("#6d5523")); ctx.fillPath();
+  // blade (steel), then the watched part glowing red
+  const blade = (len, color, a, grow = 0) => { const p = new Path(); p.move(new Point(bx, y - 4 - grow)); p.addLine(new Point(bx + len, y - 4 - grow)); p.addLine(new Point(bx + len + (len >= bw ? 16 : 0), y + 1)); p.addLine(new Point(bx + len, y + 3 + grow)); p.addLine(new Point(bx, y + 3 + grow)); p.closeSubpath(); ctx.addPath(p); ctx.setFillColor(col(color, a)); ctx.fillPath(); };
+  blade(bw, "#8d9199", 0.55); rrect(ctx, bx, y - 4, bw, 1.2, 0.6, col("#ffffff", 0.55));
+  const L = bw * Math.max(0, Math.min(1, pct));
+  if (L > 0) { blade(L, red, 0.18, 4); blade(L, red, 0.3, 2); blade(L, red, 1, 0); rrect(ctx, bx, y - 4, L, 1.2, 0.6, col("#ffd2d2", 0.9)); }
+  return { bx, bw };
+}
+function slantCard(ctx, x, y, w, h, sk, fill) { const p = new Path(); p.move(new Point(x + sk, y)); p.addLine(new Point(x + w, y)); p.addLine(new Point(x + w - sk, y + h)); p.addLine(new Point(x, y + h)); p.closeSubpath(); ctx.addPath(p); ctx.setFillColor(fill); ctx.fillPath(); }
+async function drawKanji(c) {
+  const RED = "#ff2a2a", ctx = xlCtx("#060506"), info = heroInfo(c), st = heroStatus(c, info); await xlImages(c);
+  const lg = await heroLogo(c), bd = c.backdrop ? await loadImage(c.backdrop) : null;
+  if (bd) { ctx.drawImageInRect(cropTo(bd, XW, XH, 0.3), new Rect(0, 0, XW, XH)); ctx.setFillColor(col("#000000", 0.5)); ctx.fillRect(new Rect(0, 0, XW, XH)); ctx.setFillColor(col("#7a0008", 0.3)); ctx.fillRect(new Rect(0, 0, XW, XH)); }
+  hgrad(ctx, 0, 460, 0, XH, "#060506", 0.95, 0); vgrad(ctx, 0, XW, XH - 110, XH, "#060506", 0, 0.95);
+  // giant vertical kanji
+  const kj = info.watched ? "完了" : info.upNext ? "次回" : "視聴中", fs = kj.length === 2 ? 118 : 96;
+  [...kj].forEach((ch, i) => text(ctx, ch, XW - 132, 6 + i * fs * 1.02, 128, Font.heavySystemFont(fs), col(RED, 0.92), "center"));
+  rrect(ctx, XW - 142, 18, 2, XH - 36, 1, col(RED, 0.6));
+  // tags
+  rrect(ctx, 24, 20, 56, 16, 2, col(RED));
+  text(ctx, "NUVIO", 24, 22.5, 56, Font.heavySystemFont(9), col("#ffffff"), "center");
+  const where = c.type === "series" && c.showSeason != null ? `第${c.showEpisode}話 · S${c.showSeason} E${c.showEpisode}` : "映画 · FILM";
+  text(ctx, where, 88, 22, 260, Font.heavySystemFont(9.5), col("#ffffff", 0.85));
+  logoIn(ctx, lg, c.title, 24, 46, 300, 82, 52);
+  // numbers
+  const big = info.watched ? "DONE" : info.upNext ? `E${c.showEpisode}` : `${Math.round(info.pct * 100)}%`;
+  glowText(ctx, big, 22, 134, 220, COND(72), "#ffffff");
+  const nx = 250;
+  rrect(ctx, nx - 14, 150, 2, 58, 1, col(RED));
+  text(ctx, info.watched ? "FINISHED" : info.upNext ? "UP NEXT" : "WATCHED", nx, 152, 200, Font.heavySystemFont(10), col(RED));
+  text(ctx, info.watched ? ago(c.when).toUpperCase() : info.left ? `${hm(info.left).toUpperCase()} LEFT` : "READY", nx, 166, 220, COND(24), col("#ffffff"));
+  text(ctx, info.watched ? "見終わった" : info.left ? `残り ${info.left}分` : "", nx, 194, 200, Font.heavySystemFont(10), col(RED, 0.9));
+  // katana progress
+  katanaBar(ctx, 30, 232, 560, st.pct, RED);
+  text(ctx, fit(subLine(c, info), 9.5, 300, 0.55), 26, 246, 320, Font.semiboldSystemFont(9.5), col("#ffffff", 0.55));
+  // other titles: slanted cards
+  const rows = (c.rows || []).slice(0, 3), cw = 188, ch = 62, cy = XH - ch - 16;
+  rows.forEach((r, i) => {
+    const x = 18 + i * (cw + 8), rs = rowStatus(r);
+    slantCard(ctx, x, cy, cw, ch, 14, col("#141114", 0.92));
+    slantCard(ctx, x + 14 - 3, cy, 4, ch, 0, col(r.done ? "#ffffff" : RED));
+    logoIn(ctx, r._logo, r.title, x + 22, cy + 8, 96, 30, 14);
+    text(ctx, r.done ? "✓" : `${Math.round((r.pct || 0) * 100)}%`, x + cw - 80, cy + 8, 62, COND(24), col(r.done ? "#ffffff" : RED), "right");
+    const lm0 = r.done ? null : r.line.match(/(?:(\d+)h )?(\d+)m left/);
+    text(ctx, r.done ? "FINISHED" : lm0 ? `${lm0[1] ? lm0[1] + "H " : ""}${lm0[2]}M LEFT` : "", x + 22, cy + 42, 120, Font.heavySystemFont(8), col("#ffffff", 0.7));
+    rrect(ctx, x + 20, cy + ch - 7, cw - 44, 2.5, 1, col("#ffffff", 0.15)); rrect(ctx, x + 20, cy + ch - 7, (cw - 44) * rs.pct, 2.5, 1, col(r.done ? "#ffffff" : RED));
+  });
+  text(ctx, `${clock()} · v${VERSION}`, XW - 160 - 240, 22, 240, Font.boldSystemFont(8), col("#ffffff", 0.4), "right");
+  return ctx.getImage();
+}
+
+// 12. HUD: a dark sci-fi heads-up display. Scanlined live feed, a segmented ring gauge, monospaced
+// readouts counting down, and your queue as segmented bars. Red + cyan neon on black.
+async function drawHud(c) {
+  const RED = "#ff3040", CY = "#39e1ff", ctx = xlCtx("#04060a"), info = heroInfo(c), st = heroStatus(c, info); await xlImages(c);
+  const lg = await heroLogo(c), bd = c.backdrop ? await loadImage(c.backdrop) : null, MONO = (n) => new Font("Menlo-Bold", n);
+  for (let x = 0; x < XW; x += 24) rrect(ctx, x, 0, 0.6, XH, 0, col(CY, 0.05));
+  for (let y = 0; y < XH; y += 24) rrect(ctx, 0, y, XW, 0.6, 0, col(CY, 0.05));
+  text(ctx, "NUVIO // WATCH.SYS", 20, 14, 300, MONO(10), col(CY));
+  text(ctx, `${clock()} · v${VERSION}`, XW - 20 - 260, 15, 260, MONO(8.5), col("#ffffff", 0.45), "right");
+  // live feed viewport
+  const VX = 20, VY = 36, VW = 392, VH = XH - 56;
+  if (bd) { ctx.drawImageInRect(cropTo(bd, VW, VH, 0.3), new Rect(VX, VY, VW, VH)); ctx.setFillColor(col("#04060a", 0.35)); ctx.fillRect(new Rect(VX, VY, VW, VH)); }
+  for (let y = VY; y < VY + VH; y += 3) rrect(ctx, VX, y, VW, 1, 0, col("#000000", 0.28));
+  vgrad(ctx, VX, VX + VW, VY + VH * 0.5, VY + VH, "#04060a", 0, 0.92);
+  const br = (x, y, dx, dy, color) => { rrect(ctx, dx > 0 ? x : x - 18, y - 1.5, 18, 3, 0, col(color)); rrect(ctx, x - 1.5, dy > 0 ? y : y - 18, 3, 18, 0, col(color)); };
+  br(VX, VY, 1, 1, CY); br(VX + VW, VY, -1, 1, CY); br(VX, VY + VH, 1, -1, CY); br(VX + VW, VY + VH, -1, -1, CY);
+  const e = new Path(); e.addEllipse(new Rect(VX + 14, VY + 14, 8, 8)); ctx.addPath(e); ctx.setFillColor(col(RED)); ctx.fillPath();
+  text(ctx, info.watched ? "FEED ENDED" : "LIVE FEED", VX + 28, VY + 12.5, 160, MONO(9), col(info.watched ? "#ffffff" : RED));
+  logoIn(ctx, lg, c.title, VX + 18, VY + VH - 96, VW - 140, 60, 36);
+  text(ctx, fit(subLine(c, info), 9, VW - 40, 0.6), VX + 18, VY + VH - 30, VW - 30, MONO(9), col("#ffffff", 0.7));
+  // ring gauge
+  const gx = 500, gy = 116, R = 58, N = 48, filled = Math.round(N * st.pct);
+  for (let i = 0; i < N; i++) {
+    const a = -Math.PI / 2 + (i + 0.5) * (Math.PI * 2 / N), on = i < filled;
+    for (let k = 0; k < 4; k++) { const rr = R - 9 + k * 4, p = new Path(); p.addEllipse(new Rect(gx + Math.cos(a) * rr - 2.2, gy + Math.sin(a) * rr - 2.2, 4.4, 4.4)); ctx.addPath(p); ctx.setFillColor(col(on ? RED : "#ffffff", on ? 0.95 : 0.08)); ctx.fillPath(); }
+  }
+  const pg = new Path(); pg.addEllipse(new Rect(gx - R + 18, gy - R + 18, (R - 18) * 2, (R - 18) * 2)); ctx.addPath(pg); ctx.setStrokeColor(col(CY, 0.35)); ctx.setLineWidth(1); ctx.strokePath();
+  const big = info.watched ? "100" : info.upNext ? `E${c.showEpisode}` : `${Math.round(info.pct * 100)}`;
+  glowText(ctx, big, gx - 50, gy - 24, 100, COND(38), "#ffffff", "center");
+  text(ctx, info.upNext ? "NEXT EP" : "% SYNC", gx - 50, gy + 16, 100, MONO(8), col(CY), "center");
+  // readouts
+  const RX = 580, rd = (label, val, y, color = "#ffffff", fs = 15) => { text(ctx, label, RX, y, 140, MONO(7.5), col(CY, 0.8)); text(ctx, val, RX, y + 11, 140, MONO(fs), col(color)); };
+  const left = info.watched ? "00:00:00" : c.duration > 0 ? tc(c.duration - c.position) : "--:--:--";
+  rd("T-MINUS", left, 58, info.watched ? "#ffffff" : RED, 17);
+  rd("RUNTIME", c.duration > 0 ? tc(c.duration) : "--", 96);
+  rd("STATUS", info.watched ? "■ COMPLETE" : info.upNext ? "▶ QUEUED" : "▶ PLAYING", 134, info.watched ? CY : RED, 13);
+  // queue
+  const QY = 200, rows = (c.rows || []).slice(0, 3);
+  text(ctx, "QUEUE", 428, QY - 6, 80, MONO(8.5), col(CY));
+  rrect(ctx, 470, QY - 1, XW - 20 - 470, 0.8, 0, col(CY, 0.35));
+  rows.forEach((r, i) => {
+    const y = QY + 12 + i * 46, rs = rowStatus(r), seg = 14, on = Math.round(seg * rs.pct);
+    text(ctx, `0${i + 1}`, 428, y + 8, 24, MONO(10), col(CY, 0.8));
+    logoIn(ctx, r._logo, r.title, 454, y, 104 > 0 ? 100 : 0, 28, 14);
+    for (let k = 0; k < seg; k++) rrect(ctx, 570 + k * 9, y + 6, 6.5, 12, 1, col(k < on ? (r.done ? CY : RED) : "#ffffff", k < on ? 0.95 : 0.1));
+    const lm0 = r.done ? null : r.line.match(/(?:(\d+)h )?(\d+)m left/);
+    text(ctx, r.done ? "COMPLETE" : `${String(Math.round((r.pct || 0) * 100)).padStart(2, "0")}% · T-${lm0 ? `${lm0[1] || 0}:${String(lm0[2]).padStart(2, "0")}` : "--"}`, 570, y + 22, 140, MONO(7.5), col(r.done ? CY : "#ffffff", 0.7));
+  });
+  return ctx.getImage();
+}
+
 // 6. TICKETS: each title is a cinema ticket. The big one is your latest; its tear-off stub shows
 // the progress. Three smaller tickets stack on the right.
 function ticketShape(ctx, x, y, w, h, stubX, fill, bg) {
@@ -1954,7 +2071,7 @@ async function buildWidgetInner() {
     else {
       const hasRows = card.rows && card.rows.length;
       if (FAMILY === "large") { setArt(w, await drawLargeSquare(card)); w.url = deepLink(card); return w; }
-      if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : XL_LAYOUT === "marquee" ? drawMarquee : XL_LAYOUT === "strip" ? drawStrip : XL_LAYOUT === "focus" ? drawFocus : XL_LAYOUT === "premiere" ? drawPremiere : XL_LAYOUT === "departures" ? drawDepartures : XL_LAYOUT === "tickets" ? drawTickets : XL_LAYOUT === "eki" ? drawEki : XL_LAYOUT === "cassette" ? drawCassette : XL_LAYOUT === "enso" ? drawEnso : XL_LAYOUT === "cover" ? drawCover : drawRadar; const im = await xd(card); stage("drawn"); setArt(w, im); stage("image ready"); w.url = deepLink(card); return w; }
+      if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : XL_LAYOUT === "marquee" ? drawMarquee : XL_LAYOUT === "strip" ? drawStrip : XL_LAYOUT === "focus" ? drawFocus : XL_LAYOUT === "premiere" ? drawPremiere : XL_LAYOUT === "departures" ? drawDepartures : XL_LAYOUT === "tickets" ? drawTickets : XL_LAYOUT === "eki" ? drawEki : XL_LAYOUT === "cassette" ? drawCassette : XL_LAYOUT === "enso" ? drawEnso : XL_LAYOUT === "cover" ? drawCover : XL_LAYOUT === "kanji" ? drawKanji : XL_LAYOUT === "hud" ? drawHud : drawRadar; const im = await xd(card); stage("drawn"); setArt(w, im); stage("image ready"); w.url = deepLink(card); return w; }
       const draw = LAYOUT === "classic" ? drawClassic : LAYOUT === "slash" ? drawSlash : LAYOUT === "ticket" ? drawTicket
         : LAYOUT === "shelf" ? drawShelf : LAYOUT === "split" && hasRows ? drawSplit : drawCard;
       setArt(w, await draw(card)); w.url = deepLink(card);
