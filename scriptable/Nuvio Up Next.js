@@ -19,7 +19,7 @@
 
 // Version + self-update: every copy (iPhone, Mac) pulls the newest version of this script from
 // the GitHub repo by itself, at most every 3 hours, keeping your TMDB key. No more pasting on the Mac.
-const VERSION = 22;
+const VERSION = 23;
 const UPDATE_URL = "https://raw.githubusercontent.com/RickyShen16/Ricky-Addon/claude/simkl-radar-widget-cvmugs/scriptable/Nuvio%20Up%20Next.js";
 
 // Free TMDB key (themoviedb.org → Settings → API): logos, backdrops, episode names.
@@ -33,7 +33,7 @@ const ACCENT = "#ff4b3e";
 // "shelf"   = logo + big % on top, a row of posters (current one highlighted) along the bottom
 const LAYOUT = "slash";
 // Extra large (Mac desktop / iPad): "reel" | "shatter" | "radar"
-const XL_LAYOUT = "shatter";   // also: "marquee" | "strip" | "focus" (clear, labelled progress)
+const XL_LAYOUT = "departures";   // also: "marquee" | "strip" | "focus" (clear, labelled progress)
 let FAMILY = config.runsInWidget ? config.widgetFamily : (Device.isPhone() ? "medium" : "extraLarge");
 let IS_XL = FAMILY === "extraLarge" || FAMILY === "large";
 // Large square. On the Mac use THIS (via System Settings > Desktop & Dock > "Use iPhone widgets"):
@@ -1405,7 +1405,7 @@ function flapTime(ms) { const m = Math.max(0, Math.round(ms / 60000)); return `$
 async function drawDepartures(c) {
   const AMB = "#f5b83d", BG = "#0b0b0e", ctx = xlCtx(BG), info = heroInfo(c), st = heroStatus(c, info); await xlImages(c);
   const lg = await heroLogo(c);
-  const bd = c.backdrop ? await loadImage(c.backdrop) : null;
+  const bd = c._bd;
   // header
   plane(ctx, 32, 23, 14, AMB);
   text(ctx, "D E P A R T U R E S", 46, 16, 300, Font.heavySystemFont(10), col(AMB));
