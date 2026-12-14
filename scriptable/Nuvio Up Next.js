@@ -340,7 +340,7 @@ function fit(t, fs, maxW, k) { if (estW(t, fs, k) <= maxW) return t; let s = t; 
 function text(ctx, t, x, y, w, font, color, align = "left") {
   ctx.setFont(font); ctx.setTextColor(color);
   if (align === "right") ctx.setTextAlignedRight(); else if (align === "center") ctx.setTextAlignedCenter(); else ctx.setTextAlignedLeft();
-  ctx.drawTextInRect(t, new Rect(x, y, w, 34));
+  ctx.drawTextInRect(t, new Rect(x, y, w, 220));   // tall box: big fonts must never clip
 }
 function rrect(ctx, x, y, w, h, r, color) { const p = new Path(); p.addRoundedRect(new Rect(x, y, w, h), r, r); ctx.addPath(p); ctx.setFillColor(color); ctx.fillPath(); }
 // Pictures are cached on the device: each one is downloaded once, then read from disk. This is what
@@ -857,7 +857,7 @@ async function xlImages(c) {
       if (!c._bd || XL_LAYOUT === "radar" || XL_LAYOUT === "focus") c._poster = await loadImage(c.poster);
     })(),
     ...(c.rows || []).map(async (r) => {
-      const NEED = { cinema: "lb", player: "l", sun: "l", deck: "lp", slashxl: "lp" }[XL_LAYOUT];
+      const NEED = { cinema: "lb", player: "l", sun: "l", deck: "lp", slashxl: "lp", horizon: "lb", beskar: "lp" }[XL_LAYOUT];
       if (NEED && FAMILY !== "large") { [r._logo, r._bd, r._img] = await Promise.all([NEED.includes("l") ? loadImage(r.logo) : null, NEED.includes("b") ? loadImage(r.backdrop) : null, NEED.includes("p") ? loadImage(r.poster) : null]); return; }
       if (["premiere", "departures", "tickets", "eki", "cassette", "enso", "cover", "kanji", "hud"].includes(XL_LAYOUT) && FAMILY !== "large") {
         [r._logo, r._bd] = await Promise.all([loadImage(r.logo), ["departures", "eki", "cassette", "enso", "cover", "kanji", "hud"].includes(XL_LAYOUT) ? null : loadImage(r.backdrop)]); return;
@@ -1231,7 +1231,7 @@ async function drawLargeSquare(c) {
 // =====================================================================
 // CLEAR XL designs: progress always spelled out ("62% watched · 48 min left", "✓ Finished")
 // =====================================================================
-const CLEAR_XL = ["marquee", "strip", "focus", "premiere", "departures", "tickets", "eki", "cassette", "enso", "cover", "kanji", "hud", "cinema", "player", "sun", "deck", "slashxl"];
+const CLEAR_XL = ["marquee", "strip", "focus", "premiere", "departures", "tickets", "eki", "cassette", "enso", "cover", "kanji", "hud", "cinema", "player", "sun", "deck", "slashxl", "horizon", "beskar"];
 const short_ = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`);
 function heroStatus(c, info) {
   if (info.watched) return { big: "✓ Finished", small: `watched ${ago(c.when)}`, pct: 1 };
@@ -1870,7 +1870,7 @@ async function drawHud(c) {
 
 
 // ---- shared bits for the clean dark set ----
-function leftOf(r) { const m = r.done ? null : (r.line || "").match(/(?:(\d+)h )?(\d+)m left/); return m ? `${m[1] ? m[1] + "h " : ""}${m[2]}m left` : ""; }
+function leftOf(r) { const m = r.done ? null : (r.line || "").match(/(?:(\d+)h )?(\d+)m left/); return m ? (m[1] ? `${m[1]}h ${m[2]}m left` : `${m[2]} min left`) : ""; }
 function poly(ctx, pts, fill) { const p = new Path(); p.move(new Point(pts[0][0], pts[0][1])); pts.slice(1).forEach(([x, y]) => p.addLine(new Point(x, y))); p.closeSubpath(); ctx.addPath(p); ctx.setFillColor(fill); ctx.fillPath(); }
 function ring(ctx, cx, cy, R, r, a0, a1, fill) {   // donut wedge between angles (radians)
   const n = Math.max(4, Math.ceil(Math.abs(a1 - a0) / 0.04)), pts = [];
@@ -2065,6 +2065,118 @@ async function drawSlashXL(c) {
     rrect(ctx, x + 68, y + 76, w - 70, 3, 1.5, col("#ffffff", 0.18)); rrect(ctx, x + 68, y + 76, (w - 70) * rs.pct, 3, 1.5, col(r.done ? "#ffffff" : ACCENT));
   });
   text(ctx, `${clock()} · v${VERSION}`, XW - 20 - 200, XH - 18, 200, Font.boldSystemFont(7.5), col("#ffffff", 0.35), "right");
+  return ctx.getImage();
+}
+
+
+// ---- designs tuned to a dusk desktop (navy sky, teal haze, sunset orange, brushed steel) ----
+const DUSK = { sky: "#0a1621", haze: "#1d3a4a", sun: "#ff8a3d", gold: "#ffc36b", steel: "#c9d3da" };
+const DIN = (n) => new Font("DINCondensed-Bold", n), DINA = (n) => new Font("DINAlternate-Bold", n);
+function minsTxt(m) { return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`; }
+function heroPlain(c, info) {
+  const dm = c.duration > 0 ? Math.round(c.duration / 60000) : 0, pm = Math.round((c.position || 0) / 60000);
+  if (info.watched) return { big: "Done", a: dm ? `Watched all ${minsTxt(dm)}` : "Watched", b: `Finished ${ago(c.when)}` };
+  if (info.upNext) return { big: `E${c.showEpisode}`, a: c.epTitle || `Episode ${c.showEpisode} is next`, b: "Ready to play" };
+  return { big: `${Math.round(info.pct * 100)}%`, a: dm ? `${minsTxt(pm)} of ${minsTxt(dm)} watched` : "watched", b: info.left ? `${minsTxt(info.left)} left` : "" };
+}
+function rowPlain(r) { return r.done ? "Finished" : `${Math.round((r.pct || 0) * 100)}% · ${leftOf(r)}`; }
+// title: official logo when there is one, otherwise clean big text that always fits its box
+function titleIn(ctx, img, t, x, y, w, h, color = "#ffffff") {
+  if (img) return logoIn(ctx, img, t, x, y, w, h, 30);
+  const T = (t || "").toUpperCase(); let fs = Math.min(h * 0.82, 46);
+  while (fs > 12 && estW(T, fs, 0.5) > w) fs -= 1;
+  text(ctx, T, x, y + (h - fs) / 2 - fs * 0.08, w + 40, DIN(fs * 1.12), col(color));
+}
+function roundCorners(ctx, x, y, w, h, r, topCol, botCol) {   // fake rounded corners on an image
+  const cor = (cx, cy, sx, sy, colr) => { const p = new Path(); p.move(new Point(cx, cy)); for (let i = 0; i <= 8; i++) { const a = (i / 8) * Math.PI / 2; p.addLine(new Point(cx + sx * (r - Math.cos(a) * r) , cy + sy * (r - Math.sin(a) * r))); } p.closeSubpath(); ctx.addPath(p); ctx.setFillColor(col(colr)); ctx.fillPath(); };
+  cor(x, y, 1, 1, topCol); cor(x + w, y, -1, 1, topCol); cor(x, y + h, 1, -1, botCol); cor(x + w, y + h, -1, -1, botCol);
+}
+function duskSky(ctx) {
+  vgrad(ctx, 0, XW, 60, XH, DUSK.haze, 0, 0.55);
+  vgrad(ctx, 0, XW, XH - 110, XH, DUSK.sun, 0, 0.22);
+  for (let i = 0; i < 70; i++) { const sz = 0.7 + rnd2(i + 40) * 1.1; rrect(ctx, rnd2(i) * XW, rnd2(i + 300) * 170, sz, sz, sz / 2, col("#ffffff", 0.15 + rnd2(i + 600) * 0.5)); }
+}
+
+// 18. HORIZON: dusk sky like your wallpaper. The current title on a big card, progress as a
+// sunset line with the sun sitting at your spot, everything in plain words.
+async function drawHorizon(c) {
+  const ctx = xlCtx(DUSK.sky), info = heroInfo(c), st = heroStatus(c, info), P = heroPlain(c, info); await xlImages(c);
+  const lg = await heroLogo(c); duskSky(ctx);
+  // hero card
+  const HX = 22, HY = 22, HW = 412, HH = 226;
+  if (c._bd) ctx.drawImageInRect(cropTo(c._bd, HW, HH, 0.3), new Rect(HX, HY, HW, HH)); else rrect(ctx, HX, HY, HW, HH, 14, col("#132634"));
+  vgrad(ctx, HX, HX + HW, HY + 70, HY + HH, "#07111a", 0, 0.94); hgrad(ctx, HX, HX + 260, HY, HY + HH, "#07111a", 0.55, 0);
+  roundCorners(ctx, HX, HY, HW, HH, 14, "#0b1823", "#102634");
+  const kick = info.watched ? "JUST FINISHED" : info.upNext ? "UP NEXT" : "NOW WATCHING";
+  const kw = estW(kick, 8.5, 0.68) + 20; rrect(ctx, HX + 16, HY + 16, kw, 18, 9, col("#07111a", 0.7));
+  text(ctx, kick, HX + 16, HY + 19.5, kw, Font.heavySystemFont(8.5), col(DUSK.sun), "center");
+  titleIn(ctx, lg, c.title, HX + 18, HY + HH - 104, 270, 66);
+  text(ctx, fit(subLine(c, info), 11, HW - 40, 0.55), HX + 18, HY + HH - 30, HW - 30, Font.semiboldSystemFont(11), col(DUSK.steel, 0.85));
+  // progress: big number, plain words, sunset line with the sun at your spot
+  text(ctx, P.big, HX, 258, 150, DIN(52), col("#ffffff"));
+  const nx = HX + (P.big.length >= 4 ? 150 : 128);
+  text(ctx, P.a, nx, 266, 300, Font.semiboldSystemFont(11), col(DUSK.steel, 0.85));
+  text(ctx, P.b, nx, 282, 300, Font.heavySystemFont(14), col(info.watched ? DUSK.steel : DUSK.sun));
+  const by = 328, bw = HW;
+  rrect(ctx, HX, by - 1.5, bw, 3, 1.5, col("#ffffff", 0.14));
+  const fw = bw * st.pct; for (let i = 0; i < fw; i += 2) rrect(ctx, HX + i, by - 1.5, 2.2, 3, 0, col(i / bw < 0.6 ? DUSK.sun : DUSK.gold, 0.95));
+  if (!info.watched) { const sx = HX + fw; [[14, 0.12], [9, 0.25], [5, 1]].forEach(([r, a]) => { const e = new Path(); e.addEllipse(new Rect(sx - r, by - r, r * 2, r * 2)); ctx.addPath(e); ctx.setFillColor(col(r === 5 ? "#fff1d6" : DUSK.sun, a)); ctx.fillPath(); }); }
+  // right column
+  const RX = 458, rows = (c.rows || []).slice(0, 3);
+  text(ctx, "A L S O   O N   Y O U R   L I S T", RX, 24, 260, Font.heavySystemFont(8), col(DUSK.steel, 0.6));
+  rows.forEach((r, i) => {
+    const y = 46 + i * 100, tw = 112, th = 63, rs = rowStatus(r);
+    if (r._bd) { ctx.drawImageInRect(cropTo(r._bd, tw, th, 0.3), new Rect(RX, y, tw, th)); roundCorners(ctx, RX, y, tw, th, 8, "#0c1925", "#11283a"); }
+    else rrect(ctx, RX, y, tw, th, 8, col("#173041"));
+    titleIn(ctx, r._logo, r.title, RX + tw + 14, y, XW - 22 - (RX + tw + 14), 34);
+    text(ctx, rowPlain(r), RX + tw + 14, y + 40, 150, Font.semiboldSystemFont(10), col(r.done ? DUSK.steel : "#ffffff", r.done ? 0.7 : 0.9));
+    const bx = RX + tw + 14, bw2 = XW - 22 - bx;
+    rrect(ctx, bx, y + 58, bw2, 3, 1.5, col("#ffffff", 0.14)); rrect(ctx, bx, y + 58, bw2 * rs.pct, 3, 1.5, col(r.done ? DUSK.steel : DUSK.sun));
+  });
+  text(ctx, `${clock()} · v${VERSION}`, XW - 22 - 240, XH - 20, 240, Font.boldSystemFont(7.5), col(DUSK.steel, 0.45), "right");
+  return ctx.getImage();
+}
+
+// 19. BESKAR: brushed-steel armour plates with chamfered corners and a warm orange rim; progress
+// is a row of armour segments that light up as you watch.
+function plate(ctx, x, y, w, h, k, fill) { poly(ctx, [[x + k, y], [x + w, y], [x + w, y + h - k], [x + w - k, y + h], [x, y + h], [x, y + k]], fill); }
+function plateEdge(ctx, x, y, w, h, k, color, lw = 1.4) { const p = new Path(); [[x + k, y], [x + w, y], [x + w, y + h - k], [x + w - k, y + h], [x, y + h], [x, y + k]].forEach(([a, b], i) => i ? p.addLine(new Point(a, b)) : p.move(new Point(a, b))); p.closeSubpath(); ctx.addPath(p); ctx.setStrokeColor(color); ctx.setLineWidth(lw); ctx.strokePath(); }
+function chamferMask(ctx, x, y, w, h, k, bg) { poly(ctx, [[x, y], [x + k, y], [x, y + k]], col(bg)); poly(ctx, [[x + w, y + h], [x + w - k, y + h], [x + w, y + h - k]], col(bg)); }
+function segments(ctx, x, y, w, h, n, pct, on, off) { const g = 3, sw = (w - g * (n - 1)) / n, lit = Math.round(n * pct); for (let i = 0; i < n; i++) poly(ctx, [[x + i * (sw + g) + 3, y], [x + i * (sw + g) + sw + 3, y], [x + i * (sw + g) + sw, y + h], [x + i * (sw + g), y + h]], col(i < lit ? on : off.c, i < lit ? 1 : off.a)); }
+async function drawBeskar(c) {
+  const BG = "#14191e", ctx = xlCtx(BG), info = heroInfo(c), st = heroStatus(c, info), P = heroPlain(c, info); await xlImages(c);
+  const lg = await heroLogo(c);
+  for (let i = 0; i < 220; i++) rrect(ctx, 0, rnd2(i) * XH, XW, 0.6, 0, col("#ffffff", 0.012 + rnd2(i + 99) * 0.03));   // brushed metal
+  vgrad(ctx, 0, XW, 0, XH, "#3c4b57", 0.22, 0);
+  // hero plate
+  const HX = 18, HY = 18, HW = 452, HH = XH - 36, K = 22;
+  plate(ctx, HX, HY, HW, HH, K, col("#0e1216"));
+  if (c._bd) { ctx.drawImageInRect(cropTo(c._bd, HW, 200, 0.3), new Rect(HX, HY, HW, 200)); }
+  vgrad(ctx, HX, HX + HW, HY + 60, HY + 202, "#0e1216", 0, 1);
+  chamferMask(ctx, HX, HY, HW, HH, K, BG);
+  plateEdge(ctx, HX, HY, HW, HH, K, col(DUSK.sun, 0.55));
+  const kick = info.watched ? "JUST FINISHED" : info.upNext ? "UP NEXT" : "NOW WATCHING";
+  text(ctx, kick.split("").join(" "), HX + 30, HY + 16, 300, Font.heavySystemFont(8.5), col(DUSK.sun));
+  titleIn(ctx, lg, c.title, HX + 22, HY + 132, 300, 64);
+  text(ctx, fit(subLine(c, info), 11, HW - 50, 0.55), HX + 22, HY + 204, HW - 40, Font.semiboldSystemFont(11), col(DUSK.steel, 0.8));
+  text(ctx, P.big, HX + 20, HY + 222, 170, DIN(56), col("#ffffff"));
+  text(ctx, P.b.toUpperCase(), HX + HW - 22 - 220, HY + 232, 220, DIN(22), col(info.watched ? DUSK.steel : DUSK.sun), "right");
+  text(ctx, P.a, HX + HW - 22 - 260, HY + 258, 260, Font.semiboldSystemFont(10), col(DUSK.steel, 0.75), "right");
+  segments(ctx, HX + 22, HY + HH - 36, HW - 52, 16, 24, st.pct, info.watched ? DUSK.steel : DUSK.sun, { c: "#ffffff", a: 0.09 });
+  // side plates
+  const RX = 486, RW = XW - 18 - RX, rows = (c.rows || []).slice(0, 3), ph = (XH - 36 - 2 * 10) / 3;
+  rows.forEach((r, i) => {
+    const y = 18 + i * (ph + 10), rs = rowStatus(r), k = 12;
+    plate(ctx, RX, y, RW, ph, k, col("#0e1216"));
+    if (r._img) ctx.drawImageInRect(r._img, new Rect(RX + 10, y + 9, 50, ph - 18));
+    chamferMask(ctx, RX, y, RW, ph, k, BG);
+    plateEdge(ctx, RX, y, RW, ph, k, col(r.done ? DUSK.steel : DUSK.sun, 0.35), 1);
+    const tx = RX + 72, tw = RW - 84;
+    titleIn(ctx, r._logo, r.title, tx, y + 10, tw, 30);
+    text(ctx, rowPlain(r), tx, y + 46, tw + 10, Font.semiboldSystemFont(10), col(r.done ? DUSK.steel : "#ffffff", r.done ? 0.7 : 0.9));
+    segments(ctx, tx, y + ph - 22, tw, 8, 12, rs.pct, r.done ? DUSK.steel : DUSK.sun, { c: "#ffffff", a: 0.09 });
+  });
+  text(ctx, `${clock()} · v${VERSION}`, HX + HW - 22 - 240, HY + 17, 240, Font.boldSystemFont(7.5), col(DUSK.steel, 0.45), "right");
   return ctx.getImage();
 }
 
@@ -2274,7 +2386,7 @@ async function buildWidgetInner() {
     else {
       const hasRows = card.rows && card.rows.length;
       if (FAMILY === "large") { setArt(w, await drawLargeSquare(card)); w.url = deepLink(card); return w; }
-      if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : XL_LAYOUT === "marquee" ? drawMarquee : XL_LAYOUT === "strip" ? drawStrip : XL_LAYOUT === "focus" ? drawFocus : XL_LAYOUT === "premiere" ? drawPremiere : XL_LAYOUT === "departures" ? drawDepartures : XL_LAYOUT === "tickets" ? drawTickets : XL_LAYOUT === "eki" ? drawEki : XL_LAYOUT === "cassette" ? drawCassette : XL_LAYOUT === "enso" ? drawEnso : XL_LAYOUT === "cover" ? drawCover : XL_LAYOUT === "kanji" ? drawKanji : XL_LAYOUT === "hud" ? drawHud : XL_LAYOUT === "cinema" ? drawCinema : XL_LAYOUT === "player" ? drawPlayer : XL_LAYOUT === "sun" ? drawSun : XL_LAYOUT === "deck" ? drawDeck : XL_LAYOUT === "slashxl" ? drawSlashXL : drawRadar; const im = await xd(card); stage("drawn"); setArt(w, im); stage("image ready"); w.url = deepLink(card); return w; }
+      if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : XL_LAYOUT === "marquee" ? drawMarquee : XL_LAYOUT === "strip" ? drawStrip : XL_LAYOUT === "focus" ? drawFocus : XL_LAYOUT === "premiere" ? drawPremiere : XL_LAYOUT === "departures" ? drawDepartures : XL_LAYOUT === "tickets" ? drawTickets : XL_LAYOUT === "eki" ? drawEki : XL_LAYOUT === "cassette" ? drawCassette : XL_LAYOUT === "enso" ? drawEnso : XL_LAYOUT === "cover" ? drawCover : XL_LAYOUT === "kanji" ? drawKanji : XL_LAYOUT === "hud" ? drawHud : XL_LAYOUT === "cinema" ? drawCinema : XL_LAYOUT === "player" ? drawPlayer : XL_LAYOUT === "sun" ? drawSun : XL_LAYOUT === "deck" ? drawDeck : XL_LAYOUT === "slashxl" ? drawSlashXL : XL_LAYOUT === "horizon" ? drawHorizon : XL_LAYOUT === "beskar" ? drawBeskar : drawRadar; const im = await xd(card); stage("drawn"); setArt(w, im); stage("image ready"); w.url = deepLink(card); return w; }
       const draw = LAYOUT === "classic" ? drawClassic : LAYOUT === "slash" ? drawSlash : LAYOUT === "ticket" ? drawTicket
         : LAYOUT === "shelf" ? drawShelf : LAYOUT === "split" && hasRows ? drawSplit : drawCard;
       setArt(w, await draw(card)); w.url = deepLink(card);
