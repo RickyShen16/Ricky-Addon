@@ -33,7 +33,8 @@ const ACCENT = "#ff4b3e";
 // "shelf"   = logo + big % on top, a row of posters (current one highlighted) along the bottom
 const LAYOUT = "slash";
 // Extra large (Mac desktop / iPad): "reel" | "shatter" | "radar"
-const XL_LAYOUT = "departures";   // also: "marquee" | "strip" | "focus" (clear, labelled progress)
+const XL_LAYOUT = "departures";
+const SQ_LAYOUT = "companion";   // Mac Large (square): "companion" | "bento" | "manga" | "classic"   // also: "marquee" | "strip" | "focus" (clear, labelled progress)
 let FAMILY = config.runsInWidget ? config.widgetFamily : (Device.isPhone() ? "medium" : "extraLarge");
 let IS_XL = FAMILY === "extraLarge" || FAMILY === "large";
 // Large square. On the Mac use THIS (via System Settings > Desktop & Dock > "Use iPhone widgets"):
@@ -286,7 +287,8 @@ async function loadCard(s) {
     const d = await tmdb(`/${card.type === "movie" ? "movie" : "tv"}/${card.tmdb}?append_to_response=images,external_ids&include_image_language=en,null`);
     card.poster = d && d.poster_path ? tmdbImg("w342", d.poster_path) : null;
   }
-  if (!IS_LOCK && (IS_XL || LAYOUT !== "hero")) card.rows = await buildRows(progress, history, hero.content_id, done, IS_XL && XL_LAYOUT === "radar" ? 6 : 3);
+  if (!IS_LOCK && (IS_XL || LAYOUT !== "hero")) card.rows = await buildRows(progress, history, hero.content_id, done, FAMILY === "large" ? 4 : IS_XL && XL_LAYOUT === "radar" ? 6 : 3);
+  card.acts = progress.map((p) => p.last_watched).concat(history.map((h) => h.watched_at)).filter((t) => t > Date.now() - 15 * 864e5);
   return card;
 }
 
@@ -2180,6 +2182,169 @@ async function drawBeskar(c) {
   return ctx.getImage();
 }
 
+
+// ================= MAC LARGE (SQUARE) DESIGNS =================
+async function sqImages(c) {
+  const rows = c.rows || [];
+  const [bd, po, lg] = await Promise.all([loadImage(c.backdrop), loadImage(c.poster), loadImage(c.logo)]);
+  c._bd = bd; c._poster = po; c._lg = lg;
+  await Promise.all(rows.map(async (r) => { [r._img, r._logo, r._bd] = await Promise.all([loadImage(r.poster), loadImage(r.logo), loadImage(r.backdrop)]); }));
+}
+function sqCtx(bg) { const ctx = new DrawContext(); ctx.size = new Size(364, LH); ctx.opaque = true; ctx.respectScreenScale = true; ctx.setFillColor(col(bg)); ctx.fillRect(new Rect(0, 0, 364, LH)); return ctx; }
+function dayDots(c, n) {   // activity for the last n days, oldest first: 0 none, 1 watched, 2 today
+  const out = [], d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  for (let i = n - 1; i >= 0; i--) { const a = d0.getTime() - i * 864e5, b = a + 864e5; out.push({ on: (c.acts || []).some((t) => t >= a && t < b), today: i === 0, n: (c.acts || []).filter((t) => t >= a && t < b).length, d: new Date(a) }); }
+  return out;
+}
+function whenTxt(ms) { const d = new Date(ms), D = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][d.getDay()], M = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"][d.getMonth()]; let h = d.getHours(); const ap = h >= 12 ? "PM" : "AM"; h = h % 12 || 12; return [`${D} ${d.getDate()} ${M}`, `${h}:${String(d.getMinutes()).padStart(2, "0")} ${ap} · ${agoShort(ms).toUpperCase()} AGO`]; }
+
+// S1. COMPANION: built as a sibling of your Kagurabachi Large. Art on top with vertical katakana,
+// a giant number, an 8-day activity row, a katana progress bar, and your list as poster spines.
+async function drawSqCompanion(c) {
+  const W = 364, H = LH, RED = "#ff2d2d", BG = "#0b0809", ctx = sqCtx(BG), info = heroInfo(c), P = heroPlain(c, info), st = heroStatus(c, info);
+  await sqImages(c);
+  if (c._bd) ctx.drawImageInRect(cropTo(c._bd, W, 214, 0.3), new Rect(0, 0, W, 214));
+  vgrad(ctx, 0, W, 70, 216, BG, 0, 1); hgrad(ctx, 0, 220, 0, 214, BG, 0.65, 0); vgrad(ctx, 0, W, 0, 50, "#000000", 0.45, 0);
+  // vertical katakana strip (ヌヴィオ = Nuvio)
+  rrect(ctx, W - 34, 10, 24, 96, 6, col("#ffffff", 0.14));
+  [..."ヌヴィオ"].forEach((ch, i) => text(ctx, ch, W - 34, 14 + i * 22, 24, Font.heavySystemFont(15), col("#ffffff", 0.9), "center"));
+  const dot = new Path(); dot.addEllipse(new Rect(14, 17, 7, 7)); ctx.addPath(dot); ctx.setFillColor(col(RED)); ctx.fillPath();
+  text(ctx, "NUVIO", 26, 13, 160, Font.heavySystemFont(11), col("#ffffff"));
+  text(ctx, (c.profileName || "CONTINUE WATCHING").toUpperCase(), 26, 27, 200, Font.heavySystemFont(7.5), col("#ffffff", 0.6));
+  text(ctx, info.watched ? "JUST WATCHED" : info.upNext ? "UP NEXT" : "NOW WATCHING", 14, 104, 200, Font.heavySystemFont(8.5), col(RED));
+  titleIn(ctx, c._lg, c.title, 14, 116, 230, 42);
+  if (info.watched || info.upNext) rrect(ctx, W - 70, 152, 0, 0, 0, col(RED));
+  // big number + activity
+  text(ctx, info.watched ? "✓" : P.big, 10, 160, 190, COND(info.watched ? 62 : 66), col("#ffffff"));
+  const ax = 196;
+  text(ctx, "LAST 8 DAYS", ax, 170, 120, Font.heavySystemFont(7), col("#ffffff", 0.55));
+  dayDots(c, 8).forEach((d, i) => rrect(ctx, ax + i * 15, 182, 11, 11, 2.5, col(d.today && d.on ? RED : d.on ? "#ffffff" : "#ffffff", d.on ? 1 : 0.14)));
+  const [w1, w2] = whenTxt(c.when || Date.now());
+  text(ctx, w1, ax, 199, 150, Font.heavySystemFont(10), col("#ffffff"));
+  text(ctx, w2, ax, 213, 160, Font.heavySystemFont(7.5), col("#ffffff", 0.6));
+  // details line + big red time
+  text(ctx, fit(subLine(c, info).toUpperCase(), 8.5, 190, 0.62), 14, 236, 200, Font.heavySystemFont(8.5), col("#ffffff", 0.85));
+  const red = info.watched ? "DONE" : info.upNext ? `E${c.showEpisode} NEXT` : info.left ? minsTxt(info.left).toUpperCase().replace(" MIN", "M") + " LEFT" : "";
+  text(ctx, red, W - 14 - 170, 228, 170, COND(20), col(RED), "right");
+  katanaBar(ctx, 18, 266, W - 32, st.pct, RED);
+  // poster spines
+  text(ctx, "YOUR LIST", 14, 284, 120, Font.heavySystemFont(7), col("#ffffff", 0.55));
+  const items = [{ img: c._poster, pct: st.pct, done: info.watched, lab: info.watched ? "✓" : P.big, cur: true }].concat((c.rows || []).slice(0, 4).map((r) => ({ img: r._img, pct: rowStatus(r).pct, done: r.done, lab: r.done ? "✓" : `${Math.round((r.pct || 0) * 100)}%` })));
+  const nI = items.length, g = 6, sw = (W - 28 - g * (nI - 1)) / nI, sh = H - 296 - 22;
+  items.forEach((it, i) => {
+    const x = 14 + i * (sw + g), y = 296;
+    if (it.img) ctx.drawImageInRect(cropTo(it.img, sw, sh, 0.2), new Rect(x, y, sw, sh)); else rrect(ctx, x, y, sw, sh, 3, col("#1d1719"));
+    rrect(ctx, x, y + sh - 3, sw, 3, 0, col("#000000", 0.6)); rrect(ctx, x, y + sh - 3, sw * it.pct, 3, 0, col(it.done ? "#ffffff" : RED));
+    if (it.cur) { const p = new Path(); p.addRoundedRect(new Rect(x - 1, y - 1, sw + 2, sh + 2), 0, 0); ctx.addPath(p); ctx.setStrokeColor(col(RED)); ctx.setLineWidth(2); ctx.strokePath(); }
+    text(ctx, it.lab, x, y + sh + 5, sw, Font.heavySystemFont(8.5), col(it.done ? "#ffffff" : it.cur ? RED : "#ffffff", 0.9), "center");
+  });
+  return ctx.getImage();
+}
+
+// S2. BENTO: a grid of tiles. Hero art, big % tile, time-left tile, a 7-day activity chart and
+// your list, each in its own rounded tile.
+async function drawSqBento(c) {
+  const W = 364, H = LH, RED = "#ff2d2d", TILE = "#151113", ctx = sqCtx("#070506"), info = heroInfo(c), P = heroPlain(c, info), st = heroStatus(c, info);
+  await sqImages(c);
+  const G = 8, M = 8, hh = 140, r2 = 86, r3 = H - M * 2 - hh - r2 - G * 2;
+  // hero tile
+  if (c._bd) { ctx.drawImageInRect(cropTo(c._bd, W - M * 2, hh, 0.3), new Rect(M, M, W - M * 2, hh)); roundCorners(ctx, M, M, W - M * 2, hh, 16, "#070506", "#070506"); } else rrect(ctx, M, M, W - M * 2, hh, 16, col(TILE));
+  vgrad(ctx, M, W - M, M + 40, M + hh, "#070506", 0, 0.85); hgrad(ctx, M, M + 200, M, M + hh, "#070506", 0.5, 0);
+  roundCorners(ctx, M, M, W - M * 2, hh, 16, "#070506", "#070506");
+  const kk = info.watched ? "JUST WATCHED" : info.upNext ? "UP NEXT" : "NOW WATCHING", kw = estW(kk, 8, 0.68) + 18;
+  rrect(ctx, M + 12, M + 12, kw, 17, 8.5, col(RED)); text(ctx, kk, M + 12, M + 15, kw, Font.heavySystemFont(8), col("#ffffff"), "center");
+  titleIn(ctx, c._lg, c.title, M + 14, M + hh - 70, 220, 40);
+  text(ctx, fit(subLine(c, info), 9.5, 300, 0.55), M + 14, M + hh - 24, 320, Font.semiboldSystemFont(9.5), col("#ffffff", 0.8));
+  // row 2: big % tile + time tile
+  const y2 = M + hh + G, aw = 150;
+  rrect(ctx, M, y2, aw, r2, 16, col(RED));
+  text(ctx, info.watched ? "✓" : P.big, M + 12, y2 + 4, aw, COND(54), col("#ffffff"));
+  text(ctx, info.watched ? "FINISHED" : info.upNext ? "NEXT EPISODE" : "WATCHED", M + 14, y2 + r2 - 22, aw, Font.heavySystemFont(8.5), col("#ffffff", 0.85));
+  const bx = M + aw + G, bw = W - M - bx;
+  rrect(ctx, bx, y2, bw, r2, 16, col(TILE));
+  text(ctx, info.watched ? "DONE" : info.left ? minsTxt(info.left).toUpperCase() : "READY", bx + 14, y2 + 8, bw, COND(34), col("#ffffff"));
+  text(ctx, info.watched ? `FINISHED ${ago(c.when).toUpperCase()}` : "LEFT TO WATCH", bx + 14, y2 + 46, bw, Font.heavySystemFont(8), col("#ffffff", 0.55));
+  rrect(ctx, bx + 14, y2 + r2 - 18, bw - 28, 5, 2.5, col("#ffffff", 0.12)); rrect(ctx, bx + 14, y2 + r2 - 18, (bw - 28) * st.pct, 5, 2.5, col(info.watched ? "#ffffff" : RED));
+  // row 3: activity tile + list tile
+  const y3 = y2 + r2 + G, cw = 118;
+  rrect(ctx, M, y3, cw, r3, 16, col(TILE));
+  text(ctx, "THIS WEEK", M + 12, y3 + 10, cw, Font.heavySystemFont(8), col("#ffffff", 0.55));
+  const days = dayDots(c, 7), mx = Math.max(1, ...days.map((d) => d.n)), ch = r3 - 56;
+  days.forEach((d, i) => { const bh = d.n ? Math.max(6, ch * d.n / mx) : 3, x = M + 12 + i * 14; rrect(ctx, x, y3 + 26 + ch - bh, 9, bh, 3, col(d.today ? RED : "#ffffff", d.n ? 0.95 : 0.15)); text(ctx, "SMTWTFS"[d.d.getDay()], x - 2, y3 + 30 + ch, 13, Font.heavySystemFont(7), col("#ffffff", 0.45), "center"); });
+  const lx = M + cw + G, lw = W - M - lx;
+  rrect(ctx, lx, y3, lw, r3, 16, col(TILE));
+  text(ctx, "YOUR LIST", lx + 12, y3 + 10, lw, Font.heavySystemFont(8), col("#ffffff", 0.55));
+  (c.rows || []).slice(0, 3).forEach((r, i) => {
+    const y = y3 + 26 + i * ((r3 - 32) / 3), rh = (r3 - 32) / 3 - 4, rs = rowStatus(r);
+    if (r._img) ctx.drawImageInRect(cropTo(r._img, rh * 0.68, rh, 0.2), new Rect(lx + 12, y, rh * 0.68, rh));
+    const tx = lx + 12 + rh * 0.68 + 8, tw = lx + lw - 12 - tx;
+    titleIn(ctx, r._logo, r.title, tx, y, tw, rh * 0.5);
+    text(ctx, rowPlain(r), tx, y + rh * 0.52, tw + 6, Font.semiboldSystemFont(8.5), col("#ffffff", 0.75));
+    rrect(ctx, tx, y + rh - 3, tw, 3, 1.5, col("#ffffff", 0.12)); rrect(ctx, tx, y + rh - 3, tw * rs.pct, 3, 1.5, col(r.done ? "#ffffff" : RED));
+  });
+  return ctx.getImage();
+}
+
+// S3. MANGA: a manga page. Big action panel with speed lines and halftone, a shouting SFX number,
+// a speech bubble with the time left, and your list as a strip of small panels.
+function speedLines(ctx, x, y, w, h, fx, fy, n, color) {
+  for (let i = 0; i < n; i++) { const a = rnd2(i + 5) * Math.PI * 2, r0 = 40 + rnd2(i + 9) * 50, r1 = Math.max(w, h); const p = new Path(); p.move(new Point(fx + Math.cos(a) * r0, fy + Math.sin(a) * r0)); p.addLine(new Point(fx + Math.cos(a + 0.012) * r1, fy + Math.sin(a + 0.012) * r1)); p.addLine(new Point(fx + Math.cos(a - 0.012) * r1, fy + Math.sin(a - 0.012) * r1)); p.closeSubpath(); ctx.addPath(p); ctx.setFillColor(col(color, 0.12 + rnd2(i + 3) * 0.25)); ctx.fillPath(); }
+}
+function halftone(ctx, x, y, w, h, color, step = 5) { for (let yy = y; yy < y + h; yy += step) for (let xx = x + ((yy / step) % 2) * step / 2; xx < x + w; xx += step) { const t = (yy - y) / h, r = 0.4 + t * 1.6; rrect(ctx, xx, yy, r, r, r / 2, col(color, 0.5)); } }
+function bubble(ctx, cx, cy, w, h, tx, ty) {
+  const p = new Path(); p.addEllipse(new Rect(cx - w / 2, cy - h / 2, w, h)); ctx.addPath(p); ctx.setFillColor(col("#ffffff")); ctx.fillPath();
+  poly(ctx, [[cx - 10, cy + h / 2 - 6], [cx + 6, cy + h / 2 - 4], [tx, ty]], col("#ffffff"));
+}
+async function drawSqManga(c) {
+  const W = 364, H = LH, RED = "#ff2d2d", INK = "#000000", ctx = sqCtx(INK), info = heroInfo(c), P = heroPlain(c, info), st = heroStatus(c, info);
+  await sqImages(c);
+  const GUT = "#e9e4da";
+  // panel 1: action shot (slanted bottom edge)
+  const p1b = 180;
+  if (c._bd) ctx.drawImageInRect(cropTo(c._bd, W, p1b + 20, 0.3), new Rect(0, 0, W, p1b + 20));
+  ctx.setFillColor(col("#000000", 0.25)); ctx.fillRect(new Rect(0, 0, W, p1b + 20));
+  speedLines(ctx, 0, 0, W, p1b, W * 0.72, p1b * 0.42, 70, "#ffffff");
+  vgrad(ctx, 0, W, 90, p1b + 20, "#000000", 0, 0.85);
+  titleIn(ctx, c._lg, c.title, 14, p1b - 86, 230, 46);
+  text(ctx, fit(subLine(c, info), 9, 230, 0.55), 14, p1b - 34, 240, Font.heavySystemFont(9), col("#ffffff", 0.85));
+  poly(ctx, [[0, p1b + 6], [W, p1b - 18], [W, H], [0, H]], col(INK));
+  // panel 2: SFX number on red with halftone
+  const y2 = p1b + 14, p2w = 190, p2h = 96;
+  poly(ctx, [[8, y2 + 6], [p2w, y2 - 12], [p2w - 14, y2 + p2h], [8, y2 + p2h]], col(RED));
+  halftone(ctx, 8, y2 - 12, p2w, p2h + 12, "#8a0000", 6);
+  poly(ctx, [[0, y2 - 30], [p2w + 30, y2 - 30], [p2w + 30, y2 - 12 - (p2w + 30) * 0], [p2w, y2 - 12], [8, y2 + 6], [0, y2 + 6]], col(INK));
+  poly(ctx, [[0, y2 - 14], [p2w + 6, y2 - 32], [p2w + 6, y2 - 13], [8, y2 + 6]], col(INK));
+  const sfx = info.watched ? "DONE!" : P.big;
+  for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [0, 2], [2, 2]]) text(ctx, sfx, 18 + dx, y2 + 6 + dy, p2w, COND(60), col(INK));
+  text(ctx, sfx, 18, y2 + 6, p2w, COND(60), col("#ffffff"));
+  text(ctx, info.watched ? "FINISHED!" : info.upNext ? "NEXT UP!" : "WATCHED!", 20, y2 + p2h - 20, 140, Font.heavySystemFont(9), col("#ffffff"));
+  // panel 3: speech bubble with time left
+  const bx = p2w + 6, bw = W - 8 - bx;
+  poly(ctx, [[bx + 12, y2 - 16], [W - 8, y2 - 30], [W - 8, y2 + p2h], [bx, y2 + p2h]], col("#141414"));
+  halftone(ctx, bx + 4, y2 - 20, bw - 6, p2h + 18, "#3a3a3a", 6);
+  bubble(ctx, bx + bw / 2 + 2, y2 + 32, bw - 18, 54, bx + 24, y2 + p2h - 10);
+  const say = info.watched ? "All done!" : info.upNext ? `E${c.showEpisode} next!` : info.left ? `${minsTxt(info.left)} left!` : "Let's go!";
+  text(ctx, say, bx + 8, y2 + 22, bw - 12, Font.heavySystemFont(13), col(INK), "center");
+  // progress bar like a panel border strip
+  const py = y2 + p2h + 10;
+  rrect(ctx, 8, py, W - 16, 8, 0, col("#ffffff", 0.12)); rrect(ctx, 8, py, (W - 16) * st.pct, 8, 0, col(RED));
+  for (let x = 8; x < W - 8; x += 12) rrect(ctx, x, py, 2, 8, 0, col(INK, 0.6));
+  // strip of small panels (your list)
+  const sy = py + 16, sh = H - sy - 8, rows = (c.rows || []).slice(0, 4), g = 6, sw = (W - 16 - g * (rows.length - 1)) / Math.max(1, rows.length);
+  rows.forEach((r, i) => {
+    const x = 8 + i * (sw + g), rs = rowStatus(r);
+    if (r._bd) ctx.drawImageInRect(cropTo(r._bd, sw, sh, 0.3), new Rect(x, sy, sw, sh)); else if (r._img) ctx.drawImageInRect(cropTo(r._img, sw, sh, 0.2), new Rect(x, sy, sw, sh));
+    vgrad(ctx, x, x + sw, sy + 10, sy + sh, "#000000", 0.1, 0.9);
+    const p = new Path(); p.addRoundedRect(new Rect(x, sy, sw, sh), 0, 0); ctx.addPath(p); ctx.setStrokeColor(col(GUT)); ctx.setLineWidth(2); ctx.strokePath();
+    titleIn(ctx, r._logo, r.title, x + 6, sy + 6, sw - 12, 22);
+    const lab = r.done ? "✓" : `${Math.round((r.pct || 0) * 100)}%`, lw = estW(lab, 11, 0.6) + 12;
+    rrect(ctx, x + sw - lw - 4, sy + sh - 20, lw, 16, 3, col(r.done ? "#ffffff" : RED));
+    text(ctx, lab, x + sw - lw - 4, sy + sh - 18.5, lw, Font.heavySystemFont(10), col(r.done ? INK : "#ffffff"), "center");
+    text(ctx, r.done ? "DONE" : leftOf(r).replace(" left", "").toUpperCase(), x + 6, sy + sh - 16, sw - lw - 10, Font.heavySystemFont(7.5), col("#ffffff", 0.85));
+  });
+  return ctx.getImage();
+}
+
 // 6. TICKETS: each title is a cinema ticket. The big one is your latest; its tear-off stub shows
 // the progress. Three smaller tickets stack on the right.
 function ticketShape(ctx, x, y, w, h, stubX, fill, bg) {
@@ -2385,7 +2550,7 @@ async function buildWidgetInner() {
     if (problem) setArt(w, messageCard(problem[0], problem[1]));
     else {
       const hasRows = card.rows && card.rows.length;
-      if (FAMILY === "large") { setArt(w, await drawLargeSquare(card)); w.url = deepLink(card); return w; }
+      if (FAMILY === "large") { const f = { companion: drawSqCompanion, bento: drawSqBento, manga: drawSqManga }[SQ_LAYOUT] || drawLargeSquare; setArt(w, await f(card)); w.url = deepLink(card); return w; }
       if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : XL_LAYOUT === "marquee" ? drawMarquee : XL_LAYOUT === "strip" ? drawStrip : XL_LAYOUT === "focus" ? drawFocus : XL_LAYOUT === "premiere" ? drawPremiere : XL_LAYOUT === "departures" ? drawDepartures : XL_LAYOUT === "tickets" ? drawTickets : XL_LAYOUT === "eki" ? drawEki : XL_LAYOUT === "cassette" ? drawCassette : XL_LAYOUT === "enso" ? drawEnso : XL_LAYOUT === "cover" ? drawCover : XL_LAYOUT === "kanji" ? drawKanji : XL_LAYOUT === "hud" ? drawHud : XL_LAYOUT === "cinema" ? drawCinema : XL_LAYOUT === "player" ? drawPlayer : XL_LAYOUT === "sun" ? drawSun : XL_LAYOUT === "deck" ? drawDeck : XL_LAYOUT === "slashxl" ? drawSlashXL : XL_LAYOUT === "horizon" ? drawHorizon : XL_LAYOUT === "beskar" ? drawBeskar : drawRadar; const im = await xd(card); stage("drawn"); setArt(w, im); stage("image ready"); w.url = deepLink(card); return w; }
       const draw = LAYOUT === "classic" ? drawClassic : LAYOUT === "slash" ? drawSlash : LAYOUT === "ticket" ? drawTicket
         : LAYOUT === "shelf" ? drawShelf : LAYOUT === "split" && hasRows ? drawSplit : drawCard;
