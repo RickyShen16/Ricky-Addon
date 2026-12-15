@@ -2345,6 +2345,81 @@ async function drawSqManga(c) {
   return ctx.getImage();
 }
 
+
+// ---- minimal + compact squares: system font, one red accent, lots of air ----
+const MBG = "#0c0c0d", MRED = "#ff3b30";
+const SF = (n, w = "semibold") => ({ regular: Font.regularSystemFont, medium: Font.mediumSystemFont, semibold: Font.semiboldSystemFont, bold: Font.boldSystemFont, light: Font.lightSystemFont, thin: Font.thinSystemFont })[w](n);
+function thinBar(ctx, x, y, w, pct, done, h = 3) { rrect(ctx, x, y, w, h, h / 2, col("#ffffff", 0.14)); if (pct > 0) rrect(ctx, x, y, Math.max(h, w * pct), h, h / 2, col(done ? "#ffffff" : MRED, done ? 0.7 : 1)); }
+function epTag(c) { return c.type === "series" && c.showSeason != null ? `S${c.showSeason} E${c.showEpisode}` : ""; }
+function heroStatusTxt(c, info) { return info.watched ? `Watched ${ago(c.when)}` : info.upNext ? `Next: E${c.showEpisode}` : info.left ? `${minsTxt(info.left)} left` : "In progress"; }
+function rowStatusTxt(r) { return r.done ? "Watched" : leftOf(r) || `${Math.round((r.pct || 0) * 100)}%`; }
+function img2(ctx, img, x, y, w, h, r, bg, fy = 0.3) { if (img) { ctx.drawImageInRect(cropTo(img, w, h, fy), new Rect(x, y, w, h)); roundCorners(ctx, x, y, w, h, r, bg, bg); } else rrect(ctx, x, y, w, h, r, col("#1c1c1e")); }
+
+// Q1. QUIET: one image, one title, one bar, then a clean list.
+async function drawSqQuiet(c) {
+  const W = 364, H = LH, P = 18, ctx = sqCtx(MBG), info = heroInfo(c), st = heroStatus(c, info); await sqImages(c);
+  text(ctx, info.watched ? "Just watched" : info.upNext ? "Up next" : "Continue watching", P, 16, 200, SF(11), col("#ffffff", 0.5));
+  text(ctx, "Nuvio", W - P - 80, 16, 80, SF(11), col(MRED), "right");
+  const iw = W - P * 2, ih = 148;
+  img2(ctx, c._bd, P, 38, iw, ih, 12, MBG);
+  let y = 38 + ih + 12;
+  text(ctx, fit(c.title, 17, iw - 90, 0.56), P, y, iw, SF(17, "bold"), col("#ffffff"));
+  text(ctx, heroStatusTxt(c, info), W - P - 150, y + 3, 150, SF(12, "medium"), col(info.watched ? "#ffffff" : MRED, info.watched ? 0.6 : 1), "right");
+  text(ctx, fit([epTag(c), subLine(c, info)].filter(Boolean).join(" · "), 11, iw, 0.55), P, y + 22, iw, SF(11, "regular"), col("#ffffff", 0.5));
+  thinBar(ctx, P, y + 42, iw, st.pct, info.watched);
+  y += 58;
+  (c.rows || []).slice(0, 3).forEach((r, i) => {
+    const ry = y + i * 42, rs = rowStatus(r);
+    if (i) rrect(ctx, P + 38, ry - 6, iw - 38, 0.5, 0, col("#ffffff", 0.1));
+    img2(ctx, r._img, P, ry, 26, 36, 4, MBG, 0.2);
+    text(ctx, fit(r.title, 13, iw - 150, 0.56), P + 38, ry + 2, iw - 140, SF(13), col("#ffffff", 0.92));
+    text(ctx, r.done ? "Finished" : `${Math.round((r.pct || 0) * 100)}% watched`, P + 38, ry + 19, 160, SF(10.5, "regular"), col("#ffffff", 0.45));
+    text(ctx, rowStatusTxt(r), W - P - 110, ry + 2, 110, SF(11.5, "medium"), col("#ffffff", r.done ? 0.45 : 0.8), "right");
+    thinBar(ctx, W - P - 60, ry + 22, 60, rs.pct, r.done, 2.5);
+  });
+  return ctx.getImage();
+}
+
+// Q2. GRID: four tiles, like an Up Next row in a TV app. Your current title first.
+async function drawSqGrid(c) {
+  const W = 364, H = LH, P = 16, G = 12, ctx = sqCtx(MBG), info = heroInfo(c), st = heroStatus(c, info); await sqImages(c);
+  text(ctx, "Up Next", P, 14, 200, SF(14, "bold"), col("#ffffff"));
+  text(ctx, "Nuvio", W - P - 80, 17, 80, SF(11), col(MRED), "right");
+  const tw = (W - P * 2 - G) / 2, cellH = (H - 44 - P - G) / 2, th = cellH - 44;
+  const items = [{ img: c._bd, title: c.title, sub: heroStatusTxt(c, info), pct: st.pct, done: info.watched, now: true }]
+    .concat((c.rows || []).slice(0, 3).map((r) => ({ img: r._bd || r._img, title: r.title, sub: rowStatusTxt(r), pct: rowStatus(r).pct, done: r.done })));
+  items.forEach((it, i) => {
+    const x = P + (i % 2) * (tw + G), y = 44 + Math.floor(i / 2) * (cellH + G);
+    img2(ctx, it.img, x, y, tw, th, 10, MBG);
+    if (!it.done) { rrect(ctx, x + 8, y + th - 10, tw - 16, 3, 1.5, col("#000000", 0.45)); rrect(ctx, x + 8, y + th - 10, Math.max(3, (tw - 16) * it.pct), 3, 1.5, col(MRED)); }
+    if (it.now) { const lw = estW("NOW", 8, 0.7) + 12; rrect(ctx, x + 8, y + 8, lw, 15, 7.5, col(MRED)); text(ctx, "NOW", x + 8, y + 10.5, lw, SF(8, "bold"), col("#ffffff"), "center"); }
+    text(ctx, fit(it.title, 12.5, tw - 4, 0.56), x, y + th + 8, tw, SF(12.5), col("#ffffff", 0.95));
+    text(ctx, (it.done ? "✓ " : "") + it.sub, x, y + th + 25, tw, SF(10.5, "regular"), col(it.now && !it.done ? MRED : "#ffffff", it.now && !it.done ? 1 : 0.5));
+  });
+  return ctx.getImage();
+}
+
+// Q3. TYPE: no pictures. Big light numerals, a title, one bar, and a short list.
+async function drawSqType(c) {
+  const W = 364, H = LH, P = 22, ctx = sqCtx(MBG), info = heroInfo(c), st = heroStatus(c, info); await sqImages(c);
+  text(ctx, info.watched ? "Just watched" : info.upNext ? "Up next" : "Now watching", P, 20, 200, SF(11), col(MRED));
+  text(ctx, clock().split(" · ")[1] || "", W - P - 80, 20, 80, SF(11, "regular"), col("#ffffff", 0.35), "right");
+  text(ctx, fit(c.title, 22, W - P * 2, 0.56), P, 40, W - P * 2, SF(22, "bold"), col("#ffffff"));
+  text(ctx, fit([epTag(c), subLine(c, info)].filter(Boolean).join(" · "), 11, W - P * 2, 0.55), P, 70, W - P * 2, SF(11, "regular"), col("#ffffff", 0.45));
+  const big = info.watched ? "Done" : info.upNext ? `E${c.showEpisode}` : info.left != null ? (info.left >= 60 ? `${Math.floor(info.left / 60)}h ${info.left % 60}m` : `${info.left} min`) : "—";
+  text(ctx, big, P - 3, 96, W, SF(58, "thin"), col("#ffffff"));
+  text(ctx, info.watched ? "finished" : info.upNext ? "is next" : `left · ${Math.round(info.pct * 100)}% watched`, P, 168, 240, SF(12, "regular"), col("#ffffff", 0.5));
+  thinBar(ctx, P, 194, W - P * 2, st.pct, info.watched, 3);
+  const y0 = 222;
+  (c.rows || []).slice(0, 3).forEach((r, i) => {
+    const y = y0 + i * 46;
+    rrect(ctx, P, y, W - P * 2, 0.5, 0, col("#ffffff", 0.12));
+    text(ctx, fit(r.title, 14, W - P * 2 - 120, 0.56), P, y + 12, W - 150, SF(14, "medium"), col("#ffffff", 0.9));
+    text(ctx, rowStatusTxt(r), W - P - 120, y + 13, 120, SF(12, "regular"), col(r.done ? "#ffffff" : MRED, r.done ? 0.4 : 0.95), "right");
+  });
+  return ctx.getImage();
+}
+
 // 6. TICKETS: each title is a cinema ticket. The big one is your latest; its tear-off stub shows
 // the progress. Three smaller tickets stack on the right.
 function ticketShape(ctx, x, y, w, h, stubX, fill, bg) {
@@ -2550,7 +2625,7 @@ async function buildWidgetInner() {
     if (problem) setArt(w, messageCard(problem[0], problem[1]));
     else {
       const hasRows = card.rows && card.rows.length;
-      if (FAMILY === "large") { const f = { companion: drawSqCompanion, bento: drawSqBento, manga: drawSqManga }[SQ_LAYOUT] || drawLargeSquare; setArt(w, await f(card)); w.url = deepLink(card); return w; }
+      if (FAMILY === "large") { const f = { companion: drawSqCompanion, bento: drawSqBento, manga: drawSqManga, quiet: drawSqQuiet, grid: drawSqGrid, type: drawSqType }[SQ_LAYOUT] || drawLargeSquare; setArt(w, await f(card)); w.url = deepLink(card); return w; }
       if (IS_XL) { const xd = XL_LAYOUT === "reel" ? drawReel : XL_LAYOUT === "shatter" ? drawShatter : XL_LAYOUT === "marquee" ? drawMarquee : XL_LAYOUT === "strip" ? drawStrip : XL_LAYOUT === "focus" ? drawFocus : XL_LAYOUT === "premiere" ? drawPremiere : XL_LAYOUT === "departures" ? drawDepartures : XL_LAYOUT === "tickets" ? drawTickets : XL_LAYOUT === "eki" ? drawEki : XL_LAYOUT === "cassette" ? drawCassette : XL_LAYOUT === "enso" ? drawEnso : XL_LAYOUT === "cover" ? drawCover : XL_LAYOUT === "kanji" ? drawKanji : XL_LAYOUT === "hud" ? drawHud : XL_LAYOUT === "cinema" ? drawCinema : XL_LAYOUT === "player" ? drawPlayer : XL_LAYOUT === "sun" ? drawSun : XL_LAYOUT === "deck" ? drawDeck : XL_LAYOUT === "slashxl" ? drawSlashXL : XL_LAYOUT === "horizon" ? drawHorizon : XL_LAYOUT === "beskar" ? drawBeskar : drawRadar; const im = await xd(card); stage("drawn"); setArt(w, im); stage("image ready"); w.url = deepLink(card); return w; }
       const draw = LAYOUT === "classic" ? drawClassic : LAYOUT === "slash" ? drawSlash : LAYOUT === "ticket" ? drawTicket
         : LAYOUT === "shelf" ? drawShelf : LAYOUT === "split" && hasRows ? drawSplit : drawCard;
